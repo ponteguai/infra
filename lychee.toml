@@ -1,0 +1,19 @@
+# lychee configuration: checks links in the markdown documentation.
+# Relative links and anchors are always checked; external links are checked too but retried and tolerant of rate limits.
+max_retries = 3
+retry_wait_time = 5
+timeout = 20
+accept = ["200..=299", "403", "429"]
+exclude = [
+  '^https?://localhost',
+  '^https?://127\.0\.0\.1',
+  '^https?://api:',
+  '^https://(app|api|mcp)\.',
+  '^https://loja\.',
+  '^https://<',
+  'example\.(com|org)',
+  '^https://github\.com/your-org',
+  '^https://ghcr\.io/',
+  # sibling repositories are not checked out in this repository's CI
+  'ponteguai-(api|dashboard|storefront|mcp|docs)',
+]

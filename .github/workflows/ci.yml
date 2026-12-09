@@ -1,0 +1,124 @@
+name: ci
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Dummy values for the variables compose requires; nothing here is a secret
+  MASTER_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  CLERK_SECRET_KEY: sk_test_dummy
+  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_dummy
+  PLATFORM_DOMAIN: ponteguai.com.br
+  ACME_EMAIL: ops@example.com
+
+jobs:
+  release-check:
+    name: Version & CHANGELOG
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the check compares the version with the release tags
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check version, CHANGELOG and tags
+        run: node scripts/check-release.mjs
+
+  compose:
+    name: docker compose config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Default profiles (the example enables localdb and selfhost-frontends)
+        run: docker compose --env-file compose/.env.example -f compose/docker-compose.yml config -q
+      - name: Production stack (api, mcp, caddy only)
+        run: |
+          echo "COMPOSE_PROFILES=" > "$RUNNER_TEMP/prod.env"
+          services=$(docker compose --env-file "$RUNNER_TEMP/prod.env" -f compose/docker-compose.yml config --services | sort | tr '\n' ' ')
+          echo "$services"
+          [ "$services" = "api caddy mcp migrate " ] || { echo "unexpected production services" >&2; exit 1; }
+      - name: Cloudflare-proxy override (optional variant)
+        run: |
+          echo "COMPOSE_PROFILES=" > "$RUNNER_TEMP/prod.env"
+          docker compose --env-file "$RUNNER_TEMP/prod.env" -f compose/docker-compose.yml -f compose/docker-compose.cloudflare.yml config -q
+          # Default path: no Origin CA mount; the variant adds it and the cloudflare Caddyfile
+          default=$(docker compose --env-file "$RUNNER_TEMP/prod.env" -f compose/docker-compose.yml config)
+          variant=$(docker compose --env-file "$RUNNER_TEMP/prod.env" -f compose/docker-compose.yml -f compose/docker-compose.cloudflare.yml config)
+          case "$default" in *caddy/origin*) echo "default stack mounts caddy/origin" >&2; exit 1;; esac
+          case "$variant" in *Caddyfile.cloudflare*) ;; *) echo "override does not select Caddyfile.cloudflare" >&2; exit 1;; esac
+      - name: All profiles
+        run: |
+          docker compose --env-file compose/.env.example -f compose/docker-compose.yml \
+            --profile localdb --profile redis --profile whatsapp --profile selfhost-frontends \
+            --profile maintenance --profile tools config -q
+      - name: Required variables are enforced
+        run: |
+          if env -u MASTER_KEY docker compose --env-file compose/.env.example -f compose/docker-compose.yml config -q 2> /dev/null; then
+            echo "compose accepted a missing MASTER_KEY" >&2
+            exit 1
+          fi
+
+  yamllint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --user yamllint
+      - run: yamllint --strict compose .github .yamllint.yml
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck scripts/*.sh
+
+  caddy:
+    name: caddy validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the four Caddyfiles with the official image
+        run: |
+          # Only Caddyfile.cloudflare loads a certificate (the Cloudflare Origin CA pair): validation needs files to load, a throwaway one will do
+          mkdir -p "$RUNNER_TEMP/origin"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=ci" \
+            -keyout "$RUNNER_TEMP/origin/origin.key" -out "$RUNNER_TEMP/origin/origin.pem"
+          chmod 644 "$RUNNER_TEMP/origin/origin.key"
+          for file in Caddyfile Caddyfile.selfhost Caddyfile.cloudflare Caddyfile.local; do
+            docker run --rm \
+              -e PLATFORM_DOMAIN -e ACME_EMAIL \
+              -v "$PWD/caddy/$file:/etc/caddy/Caddyfile:ro" \
+              -v "$RUNNER_TEMP/origin:/etc/caddy/origin:ro" \
+              caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          done
+
+  env-matrix:
+    name: compose variables vs env matrix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The sibling repositories are not checked out here: only compose/.env.example and docs/env-matrix.md are compared.
+      # Run the full comparison locally with scripts/check-env.ps1.
+      - run: pwsh -File scripts/check-env.ps1 -ComposeOnly
+
+  links:
+    name: markdown links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: --config lychee.toml --no-progress --include-fragments './**/*.md'
+          fail: true

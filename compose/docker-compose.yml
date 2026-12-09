@@ -1,0 +1,479 @@
+# Ponteguai stack for the VPS: api, public MCP server and the Caddy edge. The frontends (storefront, dashboard, docs) run on
+# Vercel in production; their images stay here only as a fallback / local full stack (profile `selfhost-frontends`).
+#
+#   cp .env.example .env     # in this directory; fill in the secrets
+#   docker compose up -d --build                                   # production: api + mcp + caddy
+#   docker compose --profile selfhost-frontends up -d --build      # local full stack, or the Vercel-outage fallback
+#   docker compose -f docker-compose.yml -f docker-compose.cloudflare.yml up -d   # OPTIONAL: API edge behind the Cloudflare proxy
+#
+# Profiles (COMPOSE_PROFILES in .env):
+#   localdb              local Postgres 16 (roles from the api's docker/initdb). Leave it off when DATABASE_URL points at Supabase.
+#   redis                Redis for shared rate limits (needed only with a second api instance; set REDIS_URL=redis://redis:6379).
+#   whatsapp             Evolution API + its own Postgres (needed only for WhatsApp channels; starts the redis service too).
+#   selfhost-frontends   dashboard + storefront containers (fallback; pair it with CADDYFILE=../caddy/Caddyfile.selfhost).
+#   maintenance, tools   one-shot jobs, see below.
+# The default .env.example enables `localdb` and `selfhost-frontends` (local). See docs/deploy.md for production.
+#
+# The application images are built from the sibling repositories (../../ponteguai-*), or pulled when REGISTRY and
+# the *_TAG variables point at images you published (see docs/release-process.md).
+
+name: ponteguai
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-node-health: &node-health-defaults
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 20s
+
+services:
+  postgres:
+    profiles: ["localdb"]
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: platform_owner
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:-platform_owner}
+      POSTGRES_DB: platform
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # creates platform_app (NOSUPERUSER NOBYPASSRLS) on first start; dev passwords, see the file
+      - ../../ponteguai-api/docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform_owner -d platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  # Optional: counters shared by several api instances. A single api instance does not need it (set REDIS_URL empty). Also started by
+  # the `whatsapp` profile, because Evolution caches in it.
+  redis:
+    profiles: ["redis", "whatsapp"]
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  # One-shot: applies the SQL migrations with the OWNER role, then exits. The api runtime image ships the compiled runner
+  # and the .sql files (same as `pnpm db:migrate:prod`).
+  migrate:
+    build:
+      context: ../../ponteguai-api
+    image: ${REGISTRY:-ponteguai}/api:${API_TAG:-local}
+    command: ["node", "dist/shared/infrastructure/persistence/migrate.js"]
+    restart: "no"
+    environment:
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:-postgres://platform_owner:platform_owner@postgres:5432/platform}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    logging: *logging
+
+  api:
+    build:
+      context: ../../ponteguai-api
+    image: ${REGISTRY:-ponteguai}/api:${API_TAG:-local}
+    restart: unless-stopped
+    environment: &api-env
+      NODE_ENV: production
+      PORT: "3001"
+      DATABASE_URL: ${DATABASE_URL:-postgres://platform_app:platform_app@postgres:5432/platform}
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
+      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY in compose/.env - 32 random bytes in base64, see docs/env-matrix.md}
+      MASTER_KEY_ID: ${MASTER_KEY_ID:-local-1}
+      # Production refuses to boot with KEK_PROVIDER=local unless ALLOW_LOCAL_KEK=true (development only)
+      KEK_PROVIDER: ${KEK_PROVIDER:-local}
+      ALLOW_LOCAL_KEK: ${ALLOW_LOCAL_KEK:-false}
+      AWS_KMS_KEY_ID: ${AWS_KMS_KEY_ID:-}
+      AWS_KMS_PREVIOUS_KEY_IDS: ${AWS_KMS_PREVIOUS_KEY_IDS:-}
+      AWS_REGION: ${AWS_REGION:-}
+      # Standard AWS SDK credentials, only for hosts that are not on AWS (prefer a role where one exists)
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      REDIS_URL: ${REDIS_URL:-}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-}
+      REDIS_CONNECT_TIMEOUT_MS: ${REDIS_CONNECT_TIMEOUT_MS:-}
+      REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      AI_WORKER_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-}
+      AI_WORKER_POLL_MS: ${AI_WORKER_POLL_MS:-}
+      AI_JOB_MAX_ATTEMPTS: ${AI_JOB_MAX_ATTEMPTS:-}
+      AI_JOB_LOCK_TIMEOUT_MS: ${AI_JOB_LOCK_TIMEOUT_MS:-}
+      AI_JOB_BACKOFF_BASE_MS: ${AI_JOB_BACKOFF_BASE_MS:-}
+      AI_JOB_BACKOFF_MAX_MS: ${AI_JOB_BACKOFF_MAX_MS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+      SENTRY_SAMPLE_RATE: ${SENTRY_SAMPLE_RATE:-}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-}
+      HEALTH_CHECK_TIMEOUT_MS: ${HEALTH_CHECK_TIMEOUT_MS:-}
+      SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-}
+      # Uploads and admin OpenAPI (product-gaps phase)
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-}
+      STORAGE_PUBLIC_BASE_URL: ${STORAGE_PUBLIC_BASE_URL:-}
+      STORAGE_LOCAL_DIR: ${STORAGE_LOCAL_DIR:-}
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-}
+      UPLOADS_PER_STORE_PER_MINUTE: ${UPLOADS_PER_STORE_PER_MINUTE:-}
+      ENABLE_ADMIN_OPENAPI: ${ENABLE_ADMIN_OPENAPI:-}
+      # Carriers, audit retention (the platform admin is a Clerk role, not a variable: docs/deploy.md)
+      CARRIER_WEBHOOK_SECRETS: ${CARRIER_WEBHOOK_SECRETS:-}
+      CARRIER_SYNC_INTERVAL_MS: ${CARRIER_SYNC_INTERVAL_MS:-}
+      CARRIER_SYNC_BATCH_SIZE: ${CARRIER_SYNC_BATCH_SIZE:-}
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:?Clerk secret key (sk_...)}
+      CLERK_JWT_KEY: ${CLERK_JWT_KEY:-}
+      # Tests/fakes only: Clerk's Backend API base URL for the platform-admin lookup (https in production). Leave empty.
+      CLERK_API_URL: ${CLERK_API_URL:-}
+      CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:-https://app.${PLATFORM_DOMAIN:-localhost}}
+      CLERK_WEBHOOK_SECRET: ${CLERK_WEBHOOK_SECRET:-}
+      # Authenticated MCP server of the api (AI clients). Off unless MCP_ENABLED=true; see docs/deploy.md "Enable AI access".
+      # MCP_RESOURCE_URL must be exactly the public URL clients enter (https://api.<PLATFORM_DOMAIN>/mcp): Caddy forwards the
+      # original Host and the api answers 421 to any other. The publishable key defaults to the dashboard's (same Clerk instance).
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:-}
+      CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}}
+      MCP_REQUEST_TIMEOUT_MS: ${MCP_REQUEST_TIMEOUT_MS:-}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-https://api.${PLATFORM_DOMAIN:-localhost}}
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
+      # Custom domains go through the storefront's Vercel project (Vercel for Platforms). Token and project are set together or
+      # not at all; production without them answers 422 when a tenant adds a domain. Scope and where to find the values: docs/deploy.md.
+      VERCEL_API_TOKEN: ${VERCEL_API_TOKEN:-}
+      VERCEL_PROJECT_ID: ${VERCEL_PROJECT_ID:-}
+      VERCEL_TEAM_ID: ${VERCEL_TEAM_ID:-}
+      VERCEL_API_URL: ${VERCEL_API_URL:-}
+      # Shared secret (min 32 chars), the SAME value as the storefront's: its server sends it with X-Client-Ip so rate limits see the
+      # visitor and not Vercel's shared egress IPs. Empty = the headers are ignored.
+      FRONTEND_TRUST_TOKEN: ${FRONTEND_TRUST_TOKEN:-}
+      # Ceiling (requests/minute, default 6000) of the shared bucket used by a valid X-Frontend-Token WITHOUT X-Client-Ip: the storefront's
+      # server calls that carry no buyer address. With the token and an address the call counts per buyer.
+      FRONTEND_RATE_LIMIT_PER_MINUTE: ${FRONTEND_RATE_LIMIT_PER_MINUTE:-}
+      # One proxy (Caddy) in front of the api, and Caddy hands it ONE X-Forwarded-For value: the client's address (Caddyfile, `real_ip`).
+      # 1 = Caddy only (default, DNS-only records). 2 = Cloudflare proxy + Caddy (docs/deploy.md, "Turn on the Cloudflare proxy").
+      # Rate limits (including the per-IP ceiling in front of /mcp) key on that address: with 0 every client would share Caddy's.
+      TRUST_PROXY_HOPS: ${API_TRUST_PROXY_HOPS:-1}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Ponteguai}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+      APP_URL: https://app.${PLATFORM_DOMAIN:-localhost}
+      EMAIL_PROVIDERS: ${EMAIL_PROVIDERS:-}
+      BREVO_SMTP_HOST: ${BREVO_SMTP_HOST:-}
+      BREVO_SMTP_PORT: ${BREVO_SMTP_PORT:-}
+      BREVO_SMTP_USER: ${BREVO_SMTP_USER:-}
+      BREVO_SMTP_PASS: ${BREVO_SMTP_PASS:-}
+      MAILJET_SMTP_HOST: ${MAILJET_SMTP_HOST:-}
+      MAILJET_SMTP_PORT: ${MAILJET_SMTP_PORT:-}
+      MAILJET_API_KEY: ${MAILJET_API_KEY:-}
+      MAILJET_SECRET_KEY: ${MAILJET_SECRET_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SENDPULSE_SMTP_HOST: ${SENDPULSE_SMTP_HOST:-}
+      SENDPULSE_SMTP_PORT: ${SENDPULSE_SMTP_PORT:-}
+      SENDPULSE_SMTP_USER: ${SENDPULSE_SMTP_USER:-}
+      SENDPULSE_SMTP_PASS: ${SENDPULSE_SMTP_PASS:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_URL: ${LLM_API_URL:-https://ai-gateway.vercel.sh/v1}
+      LLM_MODEL: ${LLM_MODEL:-openai/gpt-4o-mini}
+      DESIGN_LLM_MODEL: ${DESIGN_LLM_MODEL:-}
+      DESIGN_AI_PER_HOUR: ${DESIGN_AI_PER_HOUR:-10}
+      AI_DEBOUNCE_MS: ${AI_DEBOUNCE_MS:-1500}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      <<: *node-health-defaults
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:3001:3001"
+    logging: *logging
+
+  # Development/build-stage tooling (source, tsx, dev dependencies). Production checks use the runtime image instead:
+  #   docker compose run --rm --no-deps api node dist/cli/doctor.js       (pnpm run doctor:prod)
+  #   docker compose run --rm --no-deps api node dist/cli/kek-rewrap.js   (pnpm run kek:rewrap:prod)
+  # and from source, with this service:
+  #   docker compose run --rm tools                               -> pnpm run doctor
+  #   docker compose run --rm tools pnpm run kek:rewrap           -> re-encrypt stored secrets after a key change
+  tools:
+    profiles: ["tools"]
+    build:
+      context: ../../ponteguai-api
+      target: build
+    image: ${REGISTRY:-ponteguai}/api-tools:${API_TAG:-local}
+    command: ["pnpm", "run", "doctor"]
+    restart: "no"
+    environment:
+      <<: *api-env
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:-postgres://platform_owner:platform_owner@postgres:5432/platform}
+    depends_on:
+      redis:
+        condition: service_healthy
+        required: false
+    logging: *logging
+
+  # --- Maintenance (profile `maintenance`) --------------------------------------------------------------------------------
+  # One-shot jobs for a host cron. Start them with `run`, never with `up` (which would start all of them at once):
+  #   docker compose --profile maintenance run --rm -T storage-setup                # once per project (idempotent)
+  #   docker compose --profile maintenance run --rm -T storage-sweep                # dry run
+  #   docker compose --profile maintenance run --rm -T storage-sweep --apply
+  #   docker compose --profile maintenance run --rm -T audit-purge                  # dry run
+  #   docker compose --profile maintenance run --rm -T audit-purge --apply          # needs the OWNER role
+  # They use the api runtime image (compiled `node dist/cli/*.js`); `tools` can run the same jobs from source with pnpm.
+  storage-setup:
+    profiles: ["maintenance"]
+    image: ${REGISTRY:-ponteguai}/api:${API_TAG:-local}
+    entrypoint: ["/sbin/tini", "--", "node", "dist/cli/storage-setup.js"]
+    command: []
+    restart: "no"
+    environment: *api-env
+    logging: *logging
+
+  storage-sweep:
+    profiles: ["maintenance"]
+    image: ${REGISTRY:-ponteguai}/api:${API_TAG:-local}
+    entrypoint: ["/sbin/tini", "--", "node", "dist/cli/storage-sweep.js"]
+    command: []
+    restart: "no"
+    environment: *api-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    logging: *logging
+
+  audit-purge:
+    profiles: ["maintenance"]
+    image: ${REGISTRY:-ponteguai}/api:${API_TAG:-local}
+    entrypoint: ["/sbin/tini", "--", "node", "dist/cli/audit-purge.js"]
+    command: []
+    restart: "no"
+    # Owner role only: the runtime role cannot delete from audit_logs by design
+    environment:
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:-postgres://platform_owner:platform_owner@postgres:5432/platform}
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    logging: *logging
+
+  # --- Frontends (profile `selfhost-frontends`): fallback / local full stack -----------------------------------------------
+  # In production the dashboard and the storefront run on Vercel (docs/deploy.md); these containers serve the same code from this
+  # host when Vercel is unavailable, or on a laptop. Pair the profile with CADDYFILE=../caddy/Caddyfile.selfhost (production) or
+  # Caddyfile.local.
+  dashboard:
+    profiles: ["selfhost-frontends"]
+    build:
+      context: ../../ponteguai-dashboard
+      # NEXT_PUBLIC_* are inlined at build time: changing one means rebuilding this image
+      args:
+        # Empty bakes an unusable dashboard: set it when you use the selfhost-frontends profile (`:?` would also fire for a disabled profile)
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}
+        NEXT_PUBLIC_APP_URL: https://app.${PLATFORM_DOMAIN:-localhost}
+        NEXT_PUBLIC_STOREFRONT_URL: https://${PLATFORM_DOMAIN:-localhost}
+        # Origin the browser PUTs uploaded images to (the Supabase project URL); enters the CSP. Empty = manual image URLs only
+        NEXT_PUBLIC_STORAGE_ORIGIN: ${NEXT_PUBLIC_STORAGE_ORIGIN:-${SUPABASE_URL:-}}
+    image: ${REGISTRY:-ponteguai}/dashboard:${DASHBOARD_TAG:-local}
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:3001
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:?Clerk secret key (sk_...)}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      <<: *node-health-defaults
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:3000:3000"
+    logging: *logging
+
+  storefront:
+    profiles: ["selfhost-frontends"]
+    build:
+      context: ../../ponteguai-storefront
+      # NEXT_PUBLIC_API_URL is inlined into the browser bundle and the CSP: the image only works for this API origin
+      args:
+        NEXT_PUBLIC_API_URL: https://api.${PLATFORM_DOMAIN:-localhost}
+        IMAGE_OPTIMIZE_HOSTS: ${IMAGE_OPTIMIZE_HOSTS:-}
+    image: ${REGISTRY:-ponteguai}/storefront:${STOREFRONT_TAG:-local}
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:3001
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
+      DASHBOARD_ORIGINS: https://app.${PLATFORM_DOMAIN:-localhost}
+      # Same secret as the api's: the storefront's server then names the buyer's IP to the api (server-side only)
+      FRONTEND_TRUST_TOKEN: ${FRONTEND_TRUST_TOKEN:-}
+      # Caddy (Caddyfile.selfhost / .local) hands the storefront ONE X-Forwarded-For value, so it may be trusted
+      TRUST_FORWARDED_FOR: "true"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      <<: *node-health-defaults
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:3002:3000"
+    logging: *logging
+
+  mcp:
+    build:
+      context: ../../ponteguai-mcp
+    image: ${REGISTRY:-ponteguai}/mcp:${MCP_TAG:-local}
+    restart: unless-stopped
+    environment:
+      # Must be the API's public URL (it is written into the code the AI generates) and reachable from this container
+      STOREFRONT_API_URL: ${MCP_STOREFRONT_API_URL:-https://api.${PLATFORM_DOMAIN:-localhost}}
+      STORE_SLUG: ${MCP_STORE_SLUG:-}
+      PORT: "3100"
+      HOST: 0.0.0.0
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-mcp.${PLATFORM_DOMAIN:-localhost}}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_RATE_LIMIT_PER_MINUTE: ${MCP_RATE_LIMIT_PER_MINUTE:-120}
+      TRUST_PROXY_HOPS: ${MCP_TRUST_PROXY_HOPS:-1}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      <<: *node-health-defaults
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:3100:3100"
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    environment:
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      # Let's Encrypt production by default; point it at the staging directory for dry runs (see docs/deploy.md)
+      ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+    # 80 (ACME HTTP-01 and the redirect to HTTPS) and 443 (TLS-ALPN-01, HTTPS, HTTP/3 on udp) must be reachable from the internet
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # Caddyfile (production: api + mcp), Caddyfile.selfhost (+ frontends) or Caddyfile.local (local runs). The optional
+      # Cloudflare-proxy variant is selected with docker-compose.cloudflare.yml (it also mounts the Origin CA certificate).
+      - ${CADDYFILE:-../caddy/Caddyfile.local}:/etc/caddy/Caddyfile:ro
+      # /data holds the Let's Encrypt account and certificates: losing it means re-issuing (rate limits), so never `down -v` in production
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
+      dashboard:
+        condition: service_healthy
+        required: false
+      storefront:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    logging: *logging
+
+  # --- WhatsApp (profile `whatsapp`): Evolution API v2 -----------------------------------------------------------
+  # Not published: only the api reaches it (EVOLUTION_API_URL=http://evolution:8080). It must be able to call the api's
+  # PUBLIC_API_URL back (webhooks), so on a laptop set PUBLIC_API_URL=http://api:3001. Unverified against a live run.
+  evolution-postgres:
+    profiles: ["whatsapp"]
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVOLUTION_DB_PASSWORD:-evolution}
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution -d evolution"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  evolution:
+    profiles: ["whatsapp"]
+    image: evoapicloud/evolution-api:v2.3.8
+    restart: unless-stopped
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      SERVER_URL: http://evolution:8080
+      # Must equal the api's EVOLUTION_API_KEY. Do not start this profile with an empty value.
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:-}
+      DEL_INSTANCE: "false"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_PASSWORD:-evolution}@evolution-postgres:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: ponteguai
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://redis:6379/6
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_REDIS_SAVE_INSTANCES: "false"
+      CACHE_LOCAL_ENABLED: "false"
+      LOG_LEVEL: ERROR,WARN
+    volumes:
+      - evolution_instances:/evolution/instances
+    depends_on:
+      evolution-postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    logging: *logging
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:
+  evolution_instances:
+  evolution_pgdata:

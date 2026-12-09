@@ -1,0 +1,16 @@
+extends: default
+
+rules:
+  document-start: disable
+  line-length:
+    max: 200
+    level: warning
+  # "on:" in GitHub workflows
+  truthy:
+    allowed-values: ["true", "false"]
+    check-keys: false
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: disable
+  # git normalises to LF (.gitattributes); a Windows working tree may be CRLF
+  new-lines: disable

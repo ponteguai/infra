@@ -1,0 +1,100 @@
+# Self-hosting fallback: the production edge (api + mcp, see Caddyfile) PLUS the frontends, for the compose profile
+# `selfhost-frontends` (dashboard + storefront containers). Use it when Vercel is unavailable, or for a full stack on one server.
+# Select it with CADDYFILE=../caddy/Caddyfile.selfhost in compose/.env. Explanation: caddy/README.md
+#
+# Hostnames served (all fixed, no on-demand TLS):
+#   <PLATFORM_DOMAIN>, www.<PLATFORM_DOMAIN>   storefront, path mode (<PLATFORM_DOMAIN>/<slug>)
+#   app.<PLATFORM_DOMAIN>                      dashboard
+#   api.<PLATFORM_DOMAIN>, mcp.<PLATFORM_DOMAIN>
+#
+# Tenants' custom domains CANNOT be served from here: they are CNAME/A records to Vercel, and certificates for them are issued by Vercel.
+# While the fallback is active, stores are reachable only at <PLATFORM_DOMAIN>/<slug>. docs. stays on Vercel.
+#
+# Same environment as the Caddyfile (PLATFORM_DOMAIN, ACME_EMAIL, optional ACME_CA). All five names are DNS-only records (grey cloud)
+# pointing at this server, and Caddy gets a public Let's Encrypt certificate for each (HTTP-01 / TLS-ALPN-01 on 80/443). Nothing sits
+# in front of Caddy, so the client address is the TCP peer.
+
+{
+	email {$ACME_EMAIL}
+	# One issuer on purpose (Caddy otherwise falls back to ZeroSSL); the variable only exists to point dry runs at staging
+	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+}
+
+(common) {
+	encode zstd gzip
+	header -Server
+}
+
+# One trustworthy client address for the upstream: the TCP peer's (see the Caddyfile). TRUST_PROXY_HOPS=1.
+(real_ip) {
+	header_up X-Forwarded-For {client_ip}
+	header_up -X-Real-IP
+	header_up -Forwarded
+	header_up -CF-Connecting-IP
+	header_up -True-Client-IP
+}
+
+# Next adds x-middleware-rewrite to rewritten responses when self-hosted and it names the internal /s/<slug> route.
+# reverse_proxy keeps the original Host header, and the whole storefront routing depends on it.
+(storefront) {
+	import common
+	reverse_proxy storefront:3000 {
+		import real_ip
+		header_down -x-middleware-rewrite
+	}
+}
+
+{$PLATFORM_DOMAIN}, www.{$PLATFORM_DOMAIN} {
+	import storefront
+}
+
+app.{$PLATFORM_DOMAIN} {
+	import common
+	reverse_proxy dashboard:3000 {
+		import real_ip
+	}
+}
+
+api.{$PLATFORM_DOMAIN} {
+	header -Server
+
+	@private path /metrics
+	handle @private {
+		respond 404
+	}
+
+	# Authenticated MCP server of the api: unmodified path and Host, no compression, flushed, long timeouts (see the Caddyfile)
+	@mcp path /mcp /.well-known/oauth-protected-resource/mcp
+	handle @mcp {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:3001 {
+			import real_ip
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 150s
+				read_timeout 150s
+			}
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		request_body {
+			max_size 8MB
+		}
+		reverse_proxy api:3001 {
+			import real_ip
+		}
+	}
+}
+
+mcp.{$PLATFORM_DOMAIN} {
+	import common
+	reverse_proxy mcp:3100 {
+		import real_ip
+		flush_interval -1
+	}
+}

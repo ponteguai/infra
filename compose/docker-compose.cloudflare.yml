@@ -1,0 +1,19 @@
+# OPTIONAL override: put the API edge behind the Cloudflare proxy (orange cloud). Not part of the default path.
+# Runbook: docs/deploy.md ("Turn on the Cloudflare proxy"). Explanation: caddy/README.md.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.cloudflare.yml up -d
+#   (or once: COMPOSE_FILE=docker-compose.yml:docker-compose.cloudflare.yml in compose/.env; the separator is ; on Windows)
+#
+# It swaps the Caddyfile for Caddyfile.cloudflare (Origin CA certificate, Cloudflare ranges trusted) and mounts the certificate
+# and key (../caddy/origin/origin.pem and origin.key, never committed). Also set API_TRUST_PROXY_HOPS=2 and MCP_TRUST_PROXY_HOPS=2
+# in compose/.env. Not for the Caddyfile.selfhost fallback (its names are DNS-only).
+
+services:
+  caddy:
+    environment:
+      ORIGIN_CERT: ${ORIGIN_CERT:-/etc/caddy/origin/origin.pem}
+      ORIGIN_KEY: ${ORIGIN_KEY:-/etc/caddy/origin/origin.key}
+    volumes:
+      # Same target as the base file's Caddyfile entry: compose replaces it
+      - ../caddy/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro
+      - ../caddy/origin:/etc/caddy/origin:ro

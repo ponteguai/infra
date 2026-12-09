@@ -1,0 +1,14 @@
+.scratch/
+node_modules/
+
+# Real environments and secrets
+.env
+.env.*
+!.env.example
+compose/.env
+*.pem
+*.key
+*.crt
+caddy-local-root.crt
+
+*.log

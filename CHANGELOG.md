@@ -1,0 +1,67 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [docs/release-process.md](docs/release-process.md).
+Record the component versions deployed with each platform release here.
+
+## [0.1.0] - 2026-12-09
+
+### Added (store test mode; api migration 0024, ADR 32)
+- **Release automation and versioning**: the repository has a `package.json` (version only) so it follows the same flow as the product repositories (`release-pr.yml`, `release.yml`, `scripts/check-release.mjs`, CI job "Version & CHANGELOG"); `.github/copilot-instructions.md` documents the conventions; **docs/release-process.md** describes the `dev` → `main` flow, and the e2e harness moved out of the retired `ponteguai-e2e` repository into `ponteguai-api/e2e`. `APP_VERSION` and `GIT_SHA` are gone from `compose/.env.example`, the compose file and `docs/env-matrix.md`: the api's release is the `version` of its `package.json`.
+- **docs/deploy.md**: new "Upgrade: store test mode (migration 0024)": after the migration run `credentials-backfill-mode` (`docker compose run --rm --no-deps api node dist/cli/credentials-backfill-mode.js`, `pnpm run credentials:backfill-mode:prod` in the api repository) **dry run first, then real, then a second dry run**, before announcing the release; idempotent, resumable (`--after`), needs the api environment (runtime role and KEK), exits `1` when a credential cannot be read; the first-deploy checklist (latest migration 0024, the backfill item, the sandbox check of `paymentsMode`/`isTest`).
+- **docs/operations.md**: runbooks 5.23 (orders counted and not counted in the fee base: how to read `GET /v1/admin/tenants/:id`, manual orders are operator-asserted and audited), 5.24 (a tenant says revenue is lower than expected) and 5.25 (stale test banner after a key switch, 60 s profile cache).
+- **docs/sandbox-validation.md**: section 4c (save a sandbox key and check `paymentsMode`/`mode`, public `testMode`, checkout `isTest`, `[TESTE]` e-mails, banner and `noindex`, dashboard filters and figures, admin tenant detail, manual orders live, switch to a live-shaped key, old orders keep the flag, the backfill), an explicit test-order exclusion check in the Stripe test-clock renewal (5.3 step 4) and a production go-live rehearsal note (the real production key is used only there).
+- **docs/architecture.md**: ADR 32 "Test mode is derived from the key and snapshotted on the order" (heuristic, history not rewritten, operator-asserted manual orders, fee base excludes test orders, migration/backfill); checkout and renewal diagrams and the refund note mention it.
+
+### Changed (environments)
+- **Public documentation site merged into the storefront; internal pages kept as Markdown** (infra `CHANGELOG.md`): `ponteguai-docs` no longer exists. The documentation (developer guides, the pt-BR "Manual do lojista", the public API reference) is served by the storefront project at the root of `ponteguai.com.br`; there is no `docs.` host, no docs Vercel project and no docs variables outside the storefront's. The four internal pages (dashboard API, admin API, audit log, architecture) are Markdown in `ponteguai-storefront/docs-internal/`, never published.
+- **Managed Redis (Upstash) documented as the shared rate-limit store**: `compose/.env.example`, **docs/env-matrix.md** and **docs/deploy.md** show the `REDIS_URL=rediss://default:<password>@<name>.upstash.io:6379` form (no compose profile needed), the per-command billing (every rate-limited request is one command, so set a budget) and the advice to create the database in the region closest to the VPS because of the 500 ms command timeout. Not verified: the api's Lua rate-limit script against a live Upstash database (run the doctor's Redis check and the two-instance limit test of the sandbox checklist, section 10).
+- **LLM through the Vercel AI Gateway**: `compose/.env.example`, `compose/docker-compose.yml` and **docs/env-matrix.md** default `LLM_API_URL` to `https://ai-gateway.vercel.sh/v1` and `LLM_MODEL` to `openai/gpt-4o-mini` (Gateway model ids are `provider/model`); the secrets inventory, **docs/operations.md** (cost spikes: lower the key's Gateway budget), **docs/deploy.md** and the architecture diagram name the Gateway; **docs/sandbox-validation.md** section 6 is now "Vercel AI Gateway (and Gemini directly)". Every prompt, including customers' messages, passes through Vercel: list it among the data processors. Not verified: the design request (`response_format: json_object`, images) on each Gateway model.
+- **docs/domain-plan.md**, **docs/deploy.md**, **docs/release-process.md**: **tenants only use production**; the staging stack is for the platform operator only (releases, migrations, integrations). The staging dashboard hostname `app.stg.` is optional: a Vercel preview deployment of the dashboard against the staging api is an alternative (the preview origin must be in the staging api's `CLERK_AUTHORIZED_PARTIES` and allowed by the Clerk development instance: *unverified*).
+- Not verified: the backfill against a real KMS-wrapped database, whether saving a key validates it against Pagar.me, the refund of an old test order after a key switch, the storefront's actual cache time for the profile, the Clerk development instance with Vercel preview origins.
+
+### Changed (API edge: DNS-only + Let's Encrypt first, Cloudflare proxy optional later; ADR 31)
+- **Caddy**: the default `Caddyfile` no longer assumes the Cloudflare proxy: `api.` and `mcp.` are DNS-only (grey cloud) records straight to the VPS and Caddy obtains **Let's Encrypt** certificates (HTTP-01 / TLS-ALPN-01); no Origin CA `tls`, no Cloudflare ranges in `trusted_proxies`. The upstream gets exactly one trustworthy `X-Forwarded-For`
+  (`header_up X-Forwarded-For {client_ip}`, the TCP peer) and `X-Real-IP`, `Forwarded`, `CF-Connecting-IP`, `True-Client-IP` are dropped, so `TRUST_PROXY_HOPS=1` is correct. New `ACME_CA` variable (default Let's Encrypt production; the staging directory for dry runs). All MCP routing improvements, the `/metrics` 404 and the body limits are kept.
+  `Caddyfile.selfhost` follows (apex, `www.`, `app.` also Let's Encrypt, DNS-only).
+- **Optional Cloudflare-proxy variant**: `caddy/Caddyfile.cloudflare` (the previous Caddyfile: Origin CA `tls`, Cloudflare ranges, `CF-Connecting-IP`) selected with the compose override `compose/docker-compose.cloudflare.yml`, which also mounts `caddy/origin/`. The default compose file no longer mounts `caddy/origin/` nor passes `ORIGIN_CERT`/`ORIGIN_KEY`; it still publishes 80, 443 and 443/udp and keeps `caddy_data`/`caddy_config` volumes.
+- `API_TRUST_PROXY_HOPS` / `MCP_TRUST_PROXY_HOPS` default `1` (Caddy only), documented as `2` (Cloudflare + Caddy) when the proxy is on (the variant sends a single `X-Forwarded-For` value, so `1` gives the same address there).
+- **Docs**: `domain-plan.md` (api/mcp DNS-only, "Optional: turn the Cloudflare proxy on later"), `deploy.md` (ports 80/443 open, Let's Encrypt prerequisites and rate limits, staging dry run, "Turn on the Cloudflare proxy (optional)" runbook with rollback and the 125 s timeout constraint), `env-matrix.md`, `operations.md` (runbooks 5.20-5.22; proxy-only items marked),
+  `architecture.md` (ADR 31, default-path diagram), `sandbox-validation.md` (edge checks incl. the `X-Forwarded-For` spoof test; proxy checks optional), `caddy/README.md`, `README.md`.
+- CI validates the four Caddyfiles and the Cloudflare override (default stack must not mount `caddy/origin`).
+
+### Changed (hosting layout: frontends on Vercel, API on a VPS; ADRs 29 and 30)
+- **Compose**: the primary stack is `migrate`, `api`, `mcp`, `caddy`. `dashboard` and `storefront` moved to the profile `selfhost-frontends` (local full stack and Vercel-outage fallback; the example `.env` enables it with `localdb`); Redis is the profile `redis`
+  (also started by `whatsapp`) and `REDIS_URL` defaults to empty; Caddy's `depends_on` for the frontends is optional. The api service gets `VERCEL_API_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID`, `VERCEL_API_URL`, `FRONTEND_TRUST_TOKEN` and `FRONTEND_RATE_LIMIT_PER_MINUTE`;
+  the storefront service (profile) gets `FRONTEND_TRUST_TOKEN` and `TRUST_FORWARDED_FOR`. `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is no longer `:?`-required (Compose evaluates it even for a disabled profile).
+- **Caddy**: `Caddyfile` serves only `api.` and `mcp.` behind the Cloudflare proxy with a **Cloudflare Origin CA certificate** (`caddy/origin/`, `ORIGIN_CERT`/`ORIGIN_KEY`), trusts Cloudflare's ranges and hands the upstream one `X-Forwarded-For` value (`client_ip`), so
+  `API_TRUST_PROXY_HOPS` stays 1. New `Caddyfile.selfhost` (the same plus apex, `www.`, `app.`); `Caddyfile.local` keeps the local full stack. `/internal/*` is no longer special-cased. The edge README documents the Origin CA / DNS-01 options.
+- **Docs rewritten for the new layout**: `deploy.md` (Supabase, Cloudflare DNS, VPS, Vercel projects/plan/token/trust token, Clerk, Stripe, e-mail, checklist, rollback across independent frontends, fallback, scaling, cost estimate), `domain-plan.md` (what runs where, DNS records), `env-matrix.md` (Vercel project vs VPS,
+  new and removed variables, secrets inventory), `architecture.md` (container diagram, domain onboarding and buyer request path sequences, trust boundaries, ADRs 29-30), `operations.md` (runbooks 5.3 and 5.14-5.19), `sandbox-validation.md` (section 8 with ordered Vercel steps), `release-process.md`.
+- CI validates the three Caddyfiles with a throwaway origin certificate, the production service set (`api caddy mcp migrate`) and every profile.
+- `scripts/check-env.ps1` ignores `VERCEL` (set by the platform).
+
+### Announcement needed
+- **Existing tenants' custom domains were reset to `pending` by the api's migration 0023** (new DNS records are needed): follow [operations 5.19](docs/operations.md#519-announcing-the-domain-reset-migration-0023) **before** deploying.
+
+### Added
+- Compose stack (Postgres, Redis, api, dashboard, storefront, MCP, Caddy, optional Evolution API), Caddyfiles, deployment runbook, architecture, environment matrix, sandbox validation checklist,
+  operations and release documents, helper scripts and CI.
+- Compose `maintenance` profile (`storage-setup`, `storage-sweep`, `audit-purge`) and `tools` profile; env matrix, runbooks,
+  sandbox steps and architecture for refunds, audit log, platform admin, carriers and uploads.
+- **AI access** (authenticated MCP server inside the api, OAuth through Clerk, off by default): Caddy routes `/mcp` and
+  `/.well-known/oauth-protected-resource/mcp` of the api host unmodified (original `Host`, no compression, flushed responses,
+  long timeouts; the `api.` site is a set of `handle` blocks); compose passes
+  `MCP_ENABLED`, `MCP_RESOURCE_URL`, `CLERK_PUBLISHABLE_KEY` and `MCP_REQUEST_TIMEOUT_MS` to
+  the api; env matrix, `.env.example` and secrets inventory; deploy step "Enable AI access (optional)" (migration `0022`,
+  Clerk Dashboard steps, doctor check `mcp server`), operations runbook 5.13 (401 loops, 421, Clerk outage, limits, kill
+  switches, audit by `actor_type=mcp`, privacy and the AI-vendor implication), sandbox section 12, architecture 3.9 with
+  the OAuth and tool sequence, trust boundaries and ADRs 23-27.
+
+### Changed (earlier)
+- **No platform subdomains for stores** (ADR 28): a store is reachable only at `https://<PLATFORM_DOMAIN>/<slug>` (also `www.`)
+  or on a tenant's own verified custom domain; no wildcard DNS record or certificate.
+
+### Removed
+- **Cloudflare for SaaS and Caddy on-demand TLS**: `DOMAIN_CNAME_TARGET`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `INTERNAL_API_TOKEN` (compose, `.env.example`, matrix, docs), the `ask` hop on `127.0.0.1:9123`, the `cdn.` DNS record and the catch-all `https://` site of the Caddyfiles.
+- `NEXT_PUBLIC_STOREFRONT_SUBDOMAIN_DOMAIN` (compose build arg for the dashboard, `.env` docs, env matrix, domain plan).
+- The wildcard DNS record, the wildcard (DNS-01) certificate option and the Universal-wildcard-certificate note.

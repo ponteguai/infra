@@ -1,0 +1,65 @@
+name: Release PR
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "CHANGELOG.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: true
+
+jobs:
+  release-pr:
+    name: Open/update dev → main PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Same check as CI's "Version & CHANGELOG"; CI doesn't run on a PR opened with GITHUB_TOKEN.
+      - name: Check version, CHANGELOG and tags
+        run: node scripts/check-release.mjs
+      - name: Get latest changelog entry
+        id: changelog
+        uses: mindsers/changelog-reader-action@v2
+        with:
+          path: ./CHANGELOG.md
+          validation_level: warn
+      - name: Create or update the PR
+        env:
+          # RELEASE_PR_TOKEN (a PAT) makes CI run on the PR it opens; GITHUB_TOKEN works but CI then needs a manual re-run
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.changelog.outputs.version }}
+          CHANGES: ${{ steps.changelog.outputs.changes }}
+        run: |
+          if ! ahead=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...dev" --jq '.ahead_by' 2>/dev/null); then
+            echo "::warning::No main branch on the remote yet; push main first."
+            exit 0
+          fi
+          if [ "$ahead" = "0" ]; then
+            echo "dev has no commits that main doesn't have; nothing to release."
+            exit 0
+          fi
+
+          title="${VERSION}"
+          printf '## v%s\n\n%s\n' "$VERSION" "$CHANGES" > pr-body.md
+
+          existing=$(gh pr list --base main --head dev --state open --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$title" --body-file pr-body.md
+            echo "Updated PR #$existing"
+          else
+            gh pr create --base main --head dev --title "$title" --body-file pr-body.md
+          fi

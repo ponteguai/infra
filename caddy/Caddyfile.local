@@ -1,0 +1,69 @@
+# Local edge for compose/docker-compose.yml (PLATFORM_DOMAIN=localhost). Certificates come from Caddy's internal CA, so
+# the browser warns until you trust the root (see caddy/README.md). Browsers resolve *.localhost to 127.0.0.1.
+# The frontends exist only with the compose profile `selfhost-frontends` (docker compose --profile selfhost-frontends up).
+#
+#   https://localhost/<slug>       storefront, path mode (stores have no <slug>.localhost subdomain)
+#   https://app.localhost          dashboard
+#   https://api.localhost          api (+ /mcp, the authenticated MCP server)
+#   https://mcp.localhost          public read-only MCP server
+#
+# Custom domains are not served locally: they are Vercel's. To exercise the domains flow use the api's development adapter
+# (a domain turns active on "verify") and reach the store at https://localhost/<slug>.
+
+{
+	local_certs
+	skip_install_trust
+}
+
+(storefront) {
+	encode zstd gzip
+	reverse_proxy storefront:3000 {
+		header_down -x-middleware-rewrite
+	}
+}
+
+localhost, www.localhost {
+	import storefront
+}
+
+app.localhost {
+	reverse_proxy dashboard:3000
+}
+
+api.localhost {
+	@private path /metrics
+	handle @private {
+		respond 404
+	}
+
+	# Authenticated MCP server of the api and its OAuth discovery document: unmodified path, original Host kept, no
+	# compression, flushed as produced, long timeouts (see the production Caddyfile). MCP_RESOURCE_URL must be
+	# https://api.localhost/mcp when you try it locally.
+	@mcp path /mcp /.well-known/oauth-protected-resource/mcp
+	handle @mcp {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:3001 {
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 150s
+				read_timeout 150s
+			}
+		}
+	}
+
+	handle {
+		request_body {
+			max_size 8MB
+		}
+		reverse_proxy api:3001
+	}
+}
+
+mcp.localhost {
+	reverse_proxy mcp:3100 {
+		flush_interval -1
+	}
+}

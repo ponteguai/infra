@@ -1,0 +1,98 @@
+# Production edge for Ponteguai (the VPS: api + public MCP only). Explanation: caddy/README.md
+#
+# The frontends (storefront, dashboard, docs) run on Vercel and are NOT served from here. The self-hosting fallback for them is
+# Caddyfile.selfhost (compose profile `selfhost-frontends`).
+#
+# Required environment (compose passes them through):
+#   PLATFORM_DOMAIN   e.g. ponteguai.com.br (must equal PLATFORM_DOMAIN of the api and the storefront)
+#   ACME_EMAIL        contact address for Let's Encrypt (expiry notices; required in production)
+# Optional:
+#   ACME_CA           ACME directory. Default: Let's Encrypt production. For dry runs use the staging directory
+#                     https://acme-staging-v02.api.letsencrypt.org/directory (certificates are not trusted by browsers)
+#
+# Hostnames served (fixed, no on-demand TLS, no wildcard):
+#   api.<PLATFORM_DOMAIN>   api (webhooks, public API, authenticated MCP at /mcp for AI clients)
+#   mcp.<PLATFORM_DOMAIN>   public read-only MCP server (Streamable HTTP)
+# Anything else (any other Host) gets no certificate and no site: the connection is refused.
+#
+# Default path: both records are DNS-only (grey cloud) and point straight at this server. Caddy obtains and renews public Let's
+# Encrypt certificates by itself (HTTP-01 / TLS-ALPN-01 on ports 80/443; keep /data on a volume: it holds the certificates). Nothing
+# sits in front of Caddy, so the client address is the TCP peer. The OPTIONAL Cloudflare-proxy variant (Origin CA certificate,
+# Cloudflare ranges trusted) is Caddyfile.cloudflare.
+
+{
+	email {$ACME_EMAIL}
+	# One issuer on purpose (Caddy otherwise falls back to ZeroSSL); the variable only exists to point dry runs at staging
+	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+
+	# No `servers > trusted_proxies` here: no proxy is trusted, so Caddy ignores the X-Forwarded-* headers a client sends and
+	# `client_ip` is the TCP peer's address.
+}
+
+(common) {
+	encode zstd gzip
+	header -Server
+}
+
+# What the upstream is told about the client: ONE address, the TCP peer's. Caddy's reverse_proxy already replaces an incoming
+# X-Forwarded-For when no proxy is trusted (documented), and the explicit header_up makes that independent of the defaults. The other
+# headers some stacks read for the client address are dropped, so a spoofed one never reaches the api or the MCP server.
+# TRUST_PROXY_HOPS=1 (Caddy) is therefore correct.
+(real_ip) {
+	header_up X-Forwarded-For {client_ip}
+	header_up -X-Real-IP
+	header_up -Forwarded
+	header_up -CF-Connecting-IP
+	header_up -True-Client-IP
+}
+
+api.{$PLATFORM_DOMAIN} {
+	header -Server
+
+	# `handle` blocks run in order and exactly one of them answers (and `handle` runs before `respond`/`reverse_proxy`,
+	# so the private paths must be a handle of their own, first).
+	@private path /metrics
+	handle @private {
+		respond 404
+	}
+
+	# Authenticated MCP server of the api (AI clients: Claude, Cursor, VS Code) and its OAuth discovery document.
+	# Proxied UNMODIFIED: same path (no rewrite), original Host kept (reverse_proxy does by default; the api answers 421 to
+	# any Host other than MCP_RESOURCE_URL's), no compression layer, responses flushed as they are produced.
+	# Timeouts are above the api's longest MCP_REQUEST_TIMEOUT_MS (120 s). Keep this block free of auth directives:
+	# authentication is the api's (OAuth bearer token verified through Clerk).
+	@mcp path /mcp /.well-known/oauth-protected-resource/mcp
+	handle @mcp {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:3001 {
+			import real_ip
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 150s
+				read_timeout 150s
+			}
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		# The design studio posts up to ~7 MB of base64 images; everything else is far smaller (the api enforces its own limits)
+		request_body {
+			max_size 8MB
+		}
+		reverse_proxy api:3001 {
+			import real_ip
+		}
+	}
+}
+
+mcp.{$PLATFORM_DOMAIN} {
+	import common
+	reverse_proxy mcp:3100 {
+		import real_ip
+		flush_interval -1
+	}
+}

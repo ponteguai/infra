@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Image tags in the compose file (postgres, redis, caddy, evolution)
+  - package-ecosystem: docker-compose
+    directory: /compose
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "deps"
+    groups:
+      compose-images:
+        patterns: ["*"]

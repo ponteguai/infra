@@ -361,7 +361,6 @@ services:
     restart: unless-stopped
     environment:
       PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
-      ACME_EMAIL: ${ACME_EMAIL:-}
       # Let's Encrypt production by default; point it at the staging directory for dry runs (see docs/deploy.md)
       ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
     # 80 (ACME HTTP-01 and the redirect to HTTPS) and 443 (TLS-ALPN-01, HTTPS, HTTP/3 on udp) must be reachable from the internet

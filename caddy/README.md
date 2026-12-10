@@ -126,12 +126,12 @@ no `<slug>.localhost`). Browsers resolve `*.localhost` to loopback; `curl` needs
 ## Validate the Caddyfiles without Docker
 
 ```bash
-export PLATFORM_DOMAIN=ponteguai.com.br ACME_EMAIL=ops@example.com
-docker run --rm -e PLATFORM_DOMAIN -e ACME_EMAIL -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+export PLATFORM_DOMAIN=ponteguai.com.br
+docker run --rm -e PLATFORM_DOMAIN -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
   caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile
 # Caddyfile.cloudflare loads the Origin CA files, so give it a throwaway pair:
 mkdir -p /tmp/origin && openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=test" -keyout /tmp/origin/origin.key -out /tmp/origin/origin.pem
-docker run --rm -e PLATFORM_DOMAIN -e ACME_EMAIL -v "$PWD/caddy/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" -v /tmp/origin:/etc/caddy/origin:ro \
+docker run --rm -e PLATFORM_DOMAIN -v "$PWD/caddy/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" -v /tmp/origin:/etc/caddy/origin:ro \
   caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile
 ```
 

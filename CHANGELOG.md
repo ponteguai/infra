@@ -5,6 +5,9 @@ Record the component versions deployed with each platform release here.
 
 ## [0.1.0] - 2026-12-09
 
+### Changed (ACME contact fixed in the Caddyfiles)
+- `ACME_EMAIL` is gone: the Let's Encrypt account contact is written directly as `email admin@ponteguai.com.br` in **Caddyfile**, **Caddyfile.selfhost** and **Caddyfile.cloudflare**, so compose, CI, `.env.example`, the docs and the validation commands no longer pass it. A forked deployment edits that line.
+
 ### Removed (api environment variables `METRICS_TOKEN`, `STORAGE_PUBLIC_BASE_URL`, `VERCEL_API_URL`, `CLERK_API_URL`, `STRIPE_API_BASE_URL`)
 - The api no longer reads them (a leftover value only logs a warning): **compose/.env.example**, **docker-compose.yml**, **docs/env-matrix.md** (variables and the secret-rotation row), **docs/deploy.md**, **docs/operations.md** (Metrics: no scrape endpoint) and **docs/sandbox-validation.md** no longer mention them, and `scripts/check-env.ps1` has no test-only exception left. Delete them from your real `.env` files; nothing else to do.
 

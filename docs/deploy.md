@@ -218,7 +218,7 @@ Caddy gets and renews a public certificate for `api.` and `mcp.` by itself (HTTP
 
 1. **DNS resolves**: `api.ponteguai.com.br` and `mcp.ponteguai.com.br` are `A` records (DNS only) to this VPS ([step 2](#2-cloudflare-dns)); check from outside with `dig +short api.ponteguai.com.br @1.1.1.1`. A name that does not resolve yet burns validation attempts for nothing.
 2. **Ports 80 and 443 reachable** from the internet (the provider firewall above), and nothing else listening on them on the host.
-3. **`ACME_EMAIL`** set to an address you read (the ACME account contact; Let's Encrypt no longer sends expiry reminders, *per its 2025 announcement, not re-checked here*, so watch renewals through the [operations runbook](operations.md#520-certificate-not-issued-or-renewal-failing)).
+3. **The ACME contact** is `admin@ponteguai.com.br`, written in the Caddyfiles (`email`); make sure that mailbox exists. Let's Encrypt no longer sends expiry reminders (*per its 2025 announcement, not re-checked here*), so watch renewals through the [operations runbook](operations.md#520-certificate-not-issued-or-renewal-failing).
 4. **`caddy_data` is a volume** (compose does this) and stays: it holds the ACME account and the certificates. Do not `docker compose down -v` in production and do not delete the volume to "reset" Caddy.
 5. **Dry run against the staging CA first** (recommended): set `ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` in `.env`, `docker compose up -d`, wait for `certificate obtained successfully` in `docker compose logs caddy`, and check `curl -vkI https://api.ponteguai.com.br/health/live 2>&1 | grep -i issuer` (a staging issuer, not trusted by browsers).
    Then empty `ACME_CA` again and `docker compose up -d caddy`: Caddy issues the real certificates (staging certificates are stored apart from production ones).
@@ -247,7 +247,6 @@ Production values that differ from the local defaults:
 | `COMPOSE_PROFILES` | **empty** (api + mcp + caddy). Add `redis` only with a second api instance, `whatsapp` to run Evolution on this host. Never `selfhost-frontends` unless you are in the [fallback](#fallback-the-frontends-on-the-vps) |
 | `CADDYFILE` | `../caddy/Caddyfile` |
 | `PLATFORM_DOMAIN` | `ponteguai.com.br` |
-| `ACME_EMAIL` | an address you read (the Let's Encrypt account contact; Caddy's production Caddyfile requires it) |
 | `ACME_CA` | **empty** (Let's Encrypt production); the staging directory only for the dry run above |
 | `API_TRUST_PROXY_HOPS`, `MCP_TRUST_PROXY_HOPS` | `1` = Caddy only (the default path): Caddy hands the api one `X-Forwarded-For` value, the client's address, and ignores any value the client sent ([caddy/README](../caddy/README.md#real-client-ip)); `2` only with the optional Cloudflare proxy; `0` would make every visitor share Caddy's allowance |
 | `DATABASE_URL`, `DATABASE_MIGRATION_URL` | the Supabase strings (see [1. Supabase](#1-supabase)) |

@@ -6,7 +6,6 @@
 #
 # Required environment (compose passes them through):
 #   PLATFORM_DOMAIN   e.g. ponteguai.com.br (must equal PLATFORM_DOMAIN of the api and the storefront)
-#   ACME_EMAIL        contact address for ACME (kept for the account Caddy creates; the sites below use the Origin CA certificate)
 # Optional:
 #   ORIGIN_CERT, ORIGIN_KEY   paths inside the container of the Cloudflare Origin CA certificate and key
 #                             (defaults below; the override mounts ../caddy/origin there)
@@ -20,7 +19,7 @@
 # (SSL/TLS mode "Full (strict)"). Cloudflare's ranges are trusted so the real visitor address is known.
 
 {
-	email {$ACME_EMAIL}
+	email admin@ponteguai.com.br
 
 	servers {
 		# Cloudflare's published ranges (https://www.cloudflare.com/ips/, checked 2026-12-08): refresh when Cloudflare changes them.

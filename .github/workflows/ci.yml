@@ -18,7 +18,6 @@ env:
   CLERK_SECRET_KEY: sk_test_dummy
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_dummy
   PLATFORM_DOMAIN: ponteguai.com.br
-  ACME_EMAIL: ops@example.com
 
 jobs:
   release-check:
@@ -98,7 +97,7 @@ jobs:
           chmod 644 "$RUNNER_TEMP/origin/origin.key"
           for file in Caddyfile Caddyfile.selfhost Caddyfile.cloudflare Caddyfile.local; do
             docker run --rm \
-              -e PLATFORM_DOMAIN -e ACME_EMAIL \
+              -e PLATFORM_DOMAIN \
               -v "$PWD/caddy/$file:/etc/caddy/Caddyfile:ro" \
               -v "$RUNNER_TEMP/origin:/etc/caddy/origin:ro" \
               caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile

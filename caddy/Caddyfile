@@ -5,7 +5,6 @@
 #
 # Required environment (compose passes them through):
 #   PLATFORM_DOMAIN   e.g. ponteguai.com.br (must equal PLATFORM_DOMAIN of the api and the storefront)
-#   ACME_EMAIL        contact address for Let's Encrypt (expiry notices; required in production)
 # Optional:
 #   ACME_CA           ACME directory. Default: Let's Encrypt production. For dry runs use the staging directory
 #                     https://acme-staging-v02.api.letsencrypt.org/directory (certificates are not trusted by browsers)
@@ -21,7 +20,7 @@
 # Cloudflare ranges trusted) is Caddyfile.cloudflare.
 
 {
-	email {$ACME_EMAIL}
+	email admin@ponteguai.com.br
 	# One issuer on purpose (Caddy otherwise falls back to ZeroSSL); the variable only exists to point dry runs at staging
 	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
 

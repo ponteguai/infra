@@ -10,12 +10,12 @@
 # Tenants' custom domains CANNOT be served from here: they are CNAME/A records to Vercel, and certificates for them are issued by Vercel.
 # While the fallback is active, stores are reachable only at <PLATFORM_DOMAIN>/<slug>. docs. stays on Vercel.
 #
-# Same environment as the Caddyfile (PLATFORM_DOMAIN, ACME_EMAIL, optional ACME_CA). All five names are DNS-only records (grey cloud)
+# Same environment as the Caddyfile (PLATFORM_DOMAIN, optional ACME_CA). All five names are DNS-only records (grey cloud)
 # pointing at this server, and Caddy gets a public Let's Encrypt certificate for each (HTTP-01 / TLS-ALPN-01 on 80/443). Nothing sits
 # in front of Caddy, so the client address is the TCP peer.
 
 {
-	email {$ACME_EMAIL}
+	email admin@ponteguai.com.br
 	# One issuer on purpose (Caddy otherwise falls back to ZeroSSL); the variable only exists to point dry runs at staging
 	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
 }

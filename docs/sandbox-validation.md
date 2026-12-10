@@ -25,7 +25,7 @@ does not assume its exact output.
 | 7 | [Evolution API / WhatsApp](#7-evolution-api-whatsapp) | Evolution, a spare WhatsApp number | WhatsApp agents |
 | 8 | [Custom domains (Vercel)](#8-custom-domains-vercel) | a domain you own, Vercel Pro team, the storefront project | custom domains |
 | 9 | [End to end](#9-end-to-end-run) | all of the above | go-live |
-| 10 | [AWS KMS and Redis](#10-aws-kms-and-redis-hardening-phase) | AWS account, a Redis | production key management, shared limits |
+| 10 | [Redis](#10-redis-hardening-phase) | a Redis | shared limits |
 | 11 | [Platform admin and tenant suspension](#11-platform-admin-allowlist-and-tenant-suspension) | two Clerk users, a tenant with a store | back-office, abuse handling |
 | 12 | [AI access: authenticated MCP, OAuth through Clerk](#12-ai-access-authenticated-mcp-oauth-through-clerk) | Clerk instance, public HTTPS api, Claude / Cursor / VS Code, 3-4 Clerk users | offering AI access to tenants |
 
@@ -290,7 +290,7 @@ refund webhook events are not enabled or the Basic auth is wrong: see [operation
 ### 4c. Store test mode (sandbox key, banner, exclusions, backfill)
 
 Tenants only use production: a store whose Pagar.me key is a sandbox key (`sk_test_...`, **detected by the prefix when the key is saved**; any other shape is live) is in **test mode**. Its orders are flagged `isTest` at creation (never rewritten), are not revenue and are not part of the platform fee base; buyers see a banner; the e-mails keep being sent with a `[TESTE] ` subject prefix.
-This section was only verified against fakes. **Prerequisites.** Section 4 working; migration `0024` applied; a store with a published product and the sandbox key saved as in section 4 (nothing is rewritten by saving again); a platform admin session ([section 11](#11-platform-admin-allowlist-and-tenant-suspension)); a buyer inbox you can read; a second tenant user to check the dashboard as an owner.
+This section was only verified against fakes. **Prerequisites.** Section 4 working; a store with a published product and the sandbox key saved as in section 4 (nothing is rewritten by saving again); a platform admin session ([section 11](#11-platform-admin-allowlist-and-tenant-suspension)); a buyer inbox you can read; a second tenant user to check the dashboard as an owner.
 
 **Steps.**
 1. **Save the test key** (dashboard store > **payments**, or `PUT /v1/stores/<id>/payment-credentials/pagarme`). Expected: the answer and `GET /v1/stores/<id>/payment-credentials/pagarme` carry `mode: "test"` (never the key); `GET /v1/stores/<id>` carries `paymentsMode: "test"`; the dashboard shows the test-mode badge/notice on the store and its **payments** tab; the audit entry `gateway_credentials.saved` (`GET /v1/audit-logs?action=gateway_credentials`) records `mode: { before, after }`.
@@ -305,10 +305,10 @@ This section was only verified against fakes. **Prerequisites.** Section 4 worki
 10. **Switch to a live-shaped key.** Save a key that does **not** start with `sk_test_` (in staging use a placeholder shaped like a production key, which Pagar.me will reject, so a new order shows `paymentIssue: "gateway_error"`: that is fine here, only the flag matters; whether saving validates the key against Pagar.me is *unverified*. **Use the real production key only in the production go-live rehearsal**, with a low-value purchase you then refund). Expected: the answer carries `mode: "live"`; the dashboard says the store left test mode; after at most 60 s `testMode` is `false` and the banner is gone; a **new** order has `isTest: false` and counts in revenue (with a real key, in the rehearsal); **the old test orders keep `isTest: true`** and the **Teste** badge (the flag is never rewritten); the audit entry shows `mode: { before: "test", after: "live" }`.
 11. **Refund of an old test order after the switch** (observe and record): the charge of a sandbox order does not exist under a production key, so a gateway refund is expected to fail (`502 gateway_error`); record what happens and use a manual refund (`"manual": true`) when it does. Refund test orders **before** switching keys. (*Unverified.*)
 12. **Switch back** to the sandbox key: the store is in test mode again, new orders are test orders, the live ones from step 10 keep `isTest: false`.
-13. **Backfill after the migration** (upgrade path, [deploy](deploy.md#upgrade-store-test-mode-migration-0024)). On a staging database that has a Pagar.me credential saved **before** `0024` (or with its `mode` reset to `live` as the owner role inside a tenant scope, as in 5.3 step 2) holding a `sk_test_` key: `docker compose run --rm --no-deps api node dist/cli/credentials-backfill-mode.js --dry-run` reports it would change to `test` and writes nothing; the real run changes it; a second run changes nothing; `GET /v1/stores/<id>/payment-credentials/pagarme` now says `mode: "test"`; orders placed earlier are still `isTest: false`. Interrupt a run and resume it with `--after` to check that it is safe to repeat.
+13. **Repair tool** (optional). With a credential whose `mode` was reset to `live` as the owner role inside a tenant scope (as in 5.3 step 2) holding a `sk_test_` key: `docker compose run --rm --no-deps api node dist/cli/credentials-backfill-mode.js --dry-run` reports it would change to `test` and writes nothing; the real run changes it; a second run changes nothing; `GET /v1/stores/<id>/payment-credentials/pagarme` now says `mode: "test"`; orders placed earlier are still `isTest: false`. Interrupt a run and resume it with `--after` to check that it is safe to repeat.
 
 **Expected.** As above. **Check.** `select is_test, status, total_cents from orders;` and `select mode from payment_credentials;` (tenant scope); the e-mail source of a test order; the storefront HTML; admin tenant detail; audit entries.
-**Common failures.** `testMode` still `false` after saving a sandbox key (a key that does not start with the lowercase `sk_test_`, whitespace aside; the 60 s cache; credentials saved before `0024` and no backfill yet); the banner stays after switching to the live key (cache: [operations 5.25](operations.md#525-stale-test-banner-after-a-key-switch-60-s-cache)); a sandbox order counted as revenue (placed before the backfill ran: it stays live by design); the backfill exits `1` (a credential could not be decrypted: missing previous KMS key or the key service is down).
+**Common failures.** `testMode` still `false` after saving a sandbox key (a key that does not start with the lowercase `sk_test_`, whitespace aside; the 60 s cache); the banner stays after switching to the live key (cache: [operations 5.25](operations.md#525-stale-test-banner-after-a-key-switch-60-s-cache)); a sandbox order counted as revenue (placed before the key was switched: it stays live by design); the repair tool exits `1` (a credential could not be decrypted: a wrong `MASTER_KEY`).
 
 ## 5. Stripe: billing and test clocks
 
@@ -477,7 +477,7 @@ domain you own** (registered anywhere) with both a **subdomain** (`loja-teste.ex
 11. **Idempotency and limits.** Adding the same hostname twice does not create a duplicate or an error on Vercel; a sixth domain on one store is refused; adding the platform domain or `anything.<PLATFORM_DOMAIN>` is refused with a validation message.
 12. **Removal.** Remove `loja-teste.example.org` in the dashboard: it disappears from the Vercel project's list (the api detaches it **first**), the host stops resolving (cached resolutions last up to ~30 s, see below) and CORS stops allowing it. With the Vercel token temporarily invalid, removal fails with a visible error and **keeps the domain listed**; restore the token and repeat.
 13. **Production without Vercel variables** (staging with `NODE_ENV=production`, variables unset): adding a domain answers `422` ("not enabled on this deployment").
-14. **Migration 0023 behaviour** (staging database that has a custom domain from before the migration): after `docker compose run --rm migrate` the domain is `pending` with a reason, no longer resolves, and **verify** attaches it and turns it `active` once DNS points to Vercel; practise the announcement ([operations 5.19](operations.md#519-announcing-the-domain-reset-migration-0023)).
+14. **Domain reset behaviour** (only if you ever repeat a reset, [operations 5.19](operations.md#519-announcing-a-custom-domain-reset)): after the change a custom domain is `pending` with a reason, no longer resolves, and **verify** attaches it and turns it `active` once DNS points to Vercel.
 
 **Check.** The Vercel project's Domains list and certificate status; `GET <api>/v1/stores/<id>/domains` (`status`, `statusReason`, `dnsInstructions`); `dig +short CNAME loja-teste.example.org` and `dig +short A example.org`; api logs (provider label `vercel`).
 **Common failures.** `502` on every call (token expired or without access to the team: [operations 5.14](operations.md#514-vercel-api-errors-429-expired-or-rejected-token)); `429` (Vercel's per-hour limits); stays `pending` (conflicting or stale records, an `AAAA`, a proxied record, CAA that excludes Vercel's CA; [operations 5.3](operations.md#53-custom-domain-stuck-pending-or-failed)); apex instructions differ from the values in [domain-plan](domain-plan.md) (they are per project: trust the response); the store loads on the custom
@@ -496,35 +496,17 @@ in production until it has passed.
 
 **Production go-live rehearsal** (once, in **production**, before announcing): the tenant's real production Pagar.me key is used here and only here. Save it, check the store no longer shows the test banner (up to 60 s) and `GET /v1/admin/tenants/<id>` says `paymentsMode: live`, make one low-value real purchase, check the order is live (`isTest: false`), counted in revenue and in the fee base, then refund it (manual refund if the method requires it). Staging never holds a production key.
 
-## 10. AWS KMS and Redis (hardening phase)
+## 10. Redis (hardening phase)
 
-*Both were verified by the api's authors against fakes, if at all; this section is the live check.*
+*Verified by the api's authors against a fake, if at all; this section is the live check.*
 
-**KMS prerequisites.** An AWS account, a symmetric KMS key (alias such as `alias/ponteguai-secrets`) in one region, credentials
-that can only `kms:Encrypt` and `kms:Decrypt` on it (an instance/task role on AWS; on another host a dedicated IAM user
-whose keys go in `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`).
-
-**Steps.**
-1. In staging with the local KEK, save a Pagar.me test key for a store and create a payment link (works).
-2. Set `KEK_PROVIDER=aws-kms`, `AWS_KMS_KEY_ID`, `AWS_REGION` (keep `MASTER_KEY`), restart the api. The doctor
-   (`docker compose run --rm --no-deps api node dist/cli/doctor.js`) should pass its key-management checks.
-3. The key saved in step 1 must still work (it is decrypted with the local KEK). Save a **new** key for another store: it is wrapped
-   by KMS (the key-id segment of its stored ciphertext should differ from the local `MASTER_KEY_ID`).
-4. Run `docker compose run --rm --no-deps api node dist/cli/kek-rewrap.js` (`pnpm run kek:rewrap:prod`), then confirm every credential still creates payment links.
-5. Negative tests: remove the role's `kms:Decrypt` (payment-link creation must fail with a clean gateway error and a log line,
-   not crash the api; checkout still creates the order with `paymentIssue`); restore it; try decrypting a credential after
-   copying its ciphertext to another store/tenant (must fail: AAD binding).
-6. Production guard: with `NODE_ENV=production`, `KEK_PROVIDER=local` and `ALLOW_LOCAL_KEK` unset the api must refuse to boot.
-
-**Redis steps.** Run two api processes (a native `pnpm start` next to the container, on another port, for instance; the compose
+**Steps.** Run two api processes (a native `pnpm start` next to the container, on another port, for instance; the compose
 `api` service publishes a fixed host port, so `--scale` does not work as is) with the same `REDIS_URL`: 130 requests/min to a
 public read endpoint from one client must be limited **across both** (limit 120/min); stop Redis:
 reads keep working (fail open), `POST .../checkout` and design suggestions answer 503 (fail closed); start it again and
 check recovery. `TRUST_PROXY_HOPS` must be right or every client shares one allowance.
 
-**Check.** api logs (key-management and Redis warnings at boot), AWS CloudTrail for `Decrypt` calls, `docker compose logs redis`.
-**Common failures.** `AccessDeniedException` (role/key policy), wrong region (`AWS_REGION` must match the key), alias without the
-`alias/` prefix, clock skew (AWS signature errors), credentials absent on a non-AWS host.
+**Check.** api logs (Redis warnings at boot), `docker compose logs redis`.
 
 ## 11. Platform admin allowlist and tenant suspension
 
@@ -621,8 +603,7 @@ custom connectors), Cursor, VS Code. `<mcp>` = `<api>/mcp`.
    client should ask you to confirm: destructive hint), `approve_order_request` / `reject_order_request`. Each change appears in the dashboard.
 9. **Audit and logs.** *Atividade* (and `GET /v1/audit-logs?actorType=mcp`) shows one entry per change with `actor_type = mcp`, `actor_label` = masked e-mail `via <client id>` and
    `[MCP tool: <name>]` in the summary, inside the same transaction as the change (a rejected write leaves no entry). `docker compose logs api | grep "mcp tool call"` shows tool,
-   company, user, client id, duration, outcome and **no arguments or buyer text**. `GET /metrics` (with `METRICS_TOKEN`) has `ponteguai_mcp_tool_calls_total` and
-   `ponteguai_mcp_tool_duration_seconds`.
+   company, user, client id, duration, outcome and **no arguments or buyer text**.
 10. **Role limits** (sign in as each user in a client; roles are read on every call): **A** admin: everything except the AI switch; **P** operator: reads, catalog, customers, orders
     and shipments work, `update_store_settings`/`update_theme`/`preview_theme` > `forbidden`; **S** support: reads and `create_shipment`/`update_shipment` work, `create_product`,
     `update_customer`, `update_order_status` > `forbidden`. Change P's role to support in the dashboard: the **next** call reflects it, without reconnecting. Remove S from T: the next call
@@ -647,7 +628,7 @@ custom connectors), Cursor, VS Code. `<mcp>` = `<api>/mcp`.
     leave a connected client idle past the access-token lifetime (Clerk's setting): it must refresh silently, with no sign-in loop (this is what the 30 s refresh-token grace period is for).
 
 **Expected.** Every step as described; **no** step ends in a tool that moves money, edits members/domains/credentials or deletes data.
-**Check.** Clerk Dashboard (the MCP server entry, sessions), `docker compose logs api caddy`, the audit trail, `GET /metrics`, the doctor.
+**Check.** Clerk Dashboard (the MCP server entry, sessions), `docker compose logs api caddy`, the audit trail, the doctor.
 **Common failures.** Sign-in loop or `invalid_token` (audience: Include Audience off, URL differs from `MCP_RESOURCE_URL` by a trailing slash/scheme/host, a test publishable key with a live
 secret key, an old client registration: remove and re-add the connector); `421` (Host rewritten by a proxy or `MCP_RESOURCE_URL` on another host than the one used); `404` (`MCP_ENABLED`
 not passed to the container); Claude cannot reach the URL (not public, a firewall, a WAF challenge on `/mcp`: allow it); the connector UI hides tools until the user re-consents after a

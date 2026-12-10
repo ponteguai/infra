@@ -47,7 +47,7 @@ The **staging** stack described in [release-process](release-process.md) and [sa
 | api (VPS) | `VERCEL_API_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID` | token of the Vercel team, the **storefront** project's id, the team id ([deploy](deploy.md#vercel-api-token-and-project-id-for-the-api)) |
 | api (VPS) | `FRONTEND_TRUST_TOKEN` | 32+ characters, **the same value as the storefront's** |
 | api (VPS) | `MCP_RESOURCE_URL` | `https://api.ponteguai.com.br/mcp` (exactly the URL registered in Clerk) |
-| api (VPS) | `EMAIL_FROM` | `no-reply@ponteguai.com.br` (authorized at every e-mail provider you enable) |
+| api (VPS) | `EMAIL_FROM` | `nao-responda@ponteguai.com.br` (authorized at every e-mail provider you enable) |
 | api (VPS) | removed | `DOMAIN_CNAME_TARGET`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `INTERNAL_API_TOKEN` |
 | storefront (Vercel) | `PLATFORM_DOMAIN` | `ponteguai.com.br` |
 | storefront (Vercel) | `API_URL`, `NEXT_PUBLIC_API_URL` | `https://api.ponteguai.com.br` (the second is build-time) |
@@ -107,11 +107,10 @@ Added by the tenant in the dashboard; the api attaches them to the storefront's 
 | a name already in use on another Vercel account | first a `TXT` at `_vercel.<apex>`, then the record above |
 
 Then the tenant presses verify; propagation can take minutes to hours; Vercel issues the certificate. Hobby plans cap a Vercel project at 50 custom domains: the platform needs **Pro** ([deploy](deploy.md#plan-pro)).
-Existing custom domains were reset to `pending` by migration 0023: tenants must update DNS and verify ([announcement](operations.md#519-announcing-the-domain-reset-migration-0023)).
 
 ## E-mail
 
-- Sending: one platform sender, `no-reply@ponteguai.com.br`, with SPF, DKIM and DMARC published once at your provider. The visible
+- Sending: one platform sender, `nao-responda@ponteguai.com.br`, with SPF, DKIM and DMARC published once at your provider. The visible
   sender name is the store's name and Reply-To is the store's contact e-mail. Tenants configure nothing.
 - Receiving: Cloudflare Email Routing can forward `suporte@`, `contato@` and DMARC report addresses on `ponteguai.com.br` to a
   mailbox you already use. It only receives and forwards; it cannot send. Its MX records and your sending provider's SPF/DKIM records

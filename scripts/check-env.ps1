@@ -36,7 +36,7 @@ $composeEnvPath = P @($repoRoot, 'compose', '.env.example')
 
 # Variables that are deliberately not passed through compose (reason in the value)
 $notInCompose = @{
-    api        = @{ STRIPE_API_BASE_URL = 'tests only, never set in production' }
+    api        = @{}
     dashboard  = @{
         NEXT_PUBLIC_CLERK_SIGN_IN_URL = 'Dockerfile default'
         NEXT_PUBLIC_CLERK_SIGN_UP_URL = 'Dockerfile default'
@@ -48,8 +48,6 @@ $notInCompose = @{
 }
 # Read by the code but not configuration (set by the runtime or derived)
 $ignoredInCode = @('NODE_ENV', 'SF_IMAGE_HOSTS', 'NEXT_RUNTIME', 'NEXT_PHASE', 'CI', 'VERCEL')
-# Variables compose passes that a runtime library reads (not the service's own configuration schema)
-$sdkVariables = @('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')
 # compose service(s) whose environment/build args count for each project
 $composeServices = @{ api = @('api', 'migrate'); dashboard = @('dashboard'); storefront = @('storefront'); mcp = @('mcp') }
 
@@ -165,7 +163,7 @@ if (-not $ComposeOnly) {
         $commented = if (Test-Path -LiteralPath $examplePath) { @(Get-CommentedExampleVars $examplePath) } else { @() }
         foreach ($v in $code) { if (($example -notcontains $v) -and ($commented -notcontains $v)) { Add-Warn "${project}: $v is read by the code but absent from .env.example" } }
         foreach ($v in $documented) { if (($example + $code) -notcontains $v) { Add-Warn "${project}: $v is documented but neither in .env.example nor in the code (hardening phase not merged yet?)" } }
-        foreach ($v in $wired) { if ((($example + $code) -notcontains $v) -and ($sdkVariables -notcontains $v)) { Add-Warn "${project}: docker-compose.yml passes $v, which the service does not declare" } }
+        foreach ($v in $wired) { if (($example + $code) -notcontains $v) { Add-Warn "${project}: docker-compose.yml passes $v, which the service does not declare" } }
     }
 }
 

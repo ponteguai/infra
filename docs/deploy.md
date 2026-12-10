@@ -27,7 +27,7 @@ Contents: [Prerequisites](#prerequisites) · [1. Supabase](#1-supabase) · [2. C
 ## Prerequisites
 
 - The domain `ponteguai.com.br` (registered at Registro.br) and accounts: **Cloudflare**, **Vercel (Pro, see [4. Vercel](#4-vercel))**, **Supabase**, Clerk, Stripe (BRL), at least one e-mail provider,
-  a Vercel AI Gateway key (optional; or a Gemini/OpenAI key directly), an Evolution API deployment (optional), a container registry (optional, recommended), AWS KMS (production key management).
+  a Vercel AI Gateway key (optional; or a Gemini/OpenAI key directly), an Evolution API deployment (optional), a container registry (optional, recommended).
 - One Linux VPS in São Paulo (Ubuntu 24.04 LTS assumed) with a public IPv4: **2 vCPU / 4 GB** is enough for api + mcp + Caddy (the frontends are no longer on it); builds are the heaviest moment, prebuilt images need less.
 - The repositories next to each other (or published images, [release-process](release-process.md)): `ponteguai-infra`, `-api`, `-mcp` for the VPS; `-storefront`, `-dashboard`, `-docs` are built by Vercel from their own Git repositories.
 
@@ -100,9 +100,10 @@ alter role platform_app set idle_in_transaction_session_timeout = '30s';
 | Migrations `DATABASE_MIGRATION_URL` | **Direct** connection, or **session pooler** if the host has no IPv6 | 5432 | `platform_owner` / `platform_owner.<ref>` | The runner takes a **session-level advisory lock** (`pg_advisory_lock`) and runs a multi-statement migration per transaction; both need a session-stable connection |
 
 The direct host (`db.<ref>.supabase.co`) is IPv6-only unless you buy the IPv4 add-on; a typical IPv4-only VPS must use
-the session pooler (port 5432 on the pooler host) for migrations. Append `?sslmode=require` and, if Node rejects the
-certificate chain, provide Supabase's CA certificate with `NODE_EXTRA_CA_CERTS` (mount the file and set the variable on
-`api`/`migrate`). *Unverified: how the pinned `pg` version treats `sslmode`; test the connection once.*
+the session pooler (port 5432 on the pooler host, `aws-1-<region>.pooler.supabase.com`) for migrations. Append `?sslmode=require`: the installed
+`pg` treats it as `verify-full`, so Node must trust Supabase's CA. The API image ships it (`ponteguai-api/certs/supabase-ca.crt`, "Supabase Root 2021 CA",
+valid to 2031-04) and sets `NODE_EXTRA_CA_CERTS`, which covers `api`, `migrate` and the maintenance jobs; on a laptop set the variable yourself before
+starting Node. *Verified against a real project: with the CA the connection succeeds, without it Node fails with "self-signed certificate in certificate chain".*
 
 **Why `SET LOCAL app.tenant_id` style isolation works with the transaction pooler.** In transaction mode the pooler
 assigns a server connection **for the duration of a transaction** and may give the next transaction of the same client a
@@ -143,10 +144,9 @@ env vars are in [env-matrix](env-matrix.md#uploads-and-admin-openapi-product-gap
    MIME allowlist `image/jpeg, image/png, image/webp, image/avif`. Or by hand with exactly those settings.
 3. Set `NEXT_PUBLIC_STORAGE_ORIGIN` (the Supabase project URL) as a **dashboard project variable on Vercel**: it enters the
    CSP `connect-src`/`img-src` at build time, otherwise the browser blocks the upload. Redeploy the dashboard after changing it.
-4. Add the hostname of the public URLs (`<ref>.supabase.co`, or your CDN in `STORAGE_PUBLIC_BASE_URL`) to the storefront's
+4. Add the hostname of the public URLs (`<ref>.supabase.co`) to the storefront's
    `IMAGE_OPTIMIZE_HOSTS` only if you want `next/image` to optimize them (a storefront project variable, build time; Vercel bills image transformations, see [cost](#cost-sketch-estimate)); otherwise they are shown as-is.
-5. CORS: Supabase Storage answers any origin by default; a CDN or proxy in front must pass `PUT`/`OPTIONS` and the
-   `content-type` and `cache-control` headers.
+5. CORS: Supabase Storage answers any origin by default.
 6. Verify with the doctor (it checks the key, the bucket, that it is public and that its limits match) and one upload from the
    dashboard ([sandbox-validation](sandbox-validation.md#2-supabase-rls-roles-pooler-storage)). Uploads go browser → Supabase and do not cross Vercel, so the
    4.5 MB body limit of Vercel functions does not apply to them ([consequences](architecture.md#adr-30-custom-domains-via-vercel-replaces-cloudflare-for-saas-and-caddy-on-demand-tls)).
@@ -229,10 +229,16 @@ Renewals are designed to rarely hit these limits. A hit is not an outage by itse
 
 ### Configure
 
+Secrets live in **Doppler** (project `ponteguai-infra`, config `prd`), not in a file on the server. The VPS needs the [Doppler CLI](https://docs.doppler.com/docs/install-cli) and a read-only **service token** for that config, and every compose command goes through `scripts/compose.sh`, which runs `doppler run -- docker compose ...` so the variables reach the containers:
+
 ```bash
-cd ponteguai-infra/compose
-cp .env.example .env && chmod 600 .env
+# once, on the VPS (as the deploy user)
+export DOPPLER_TOKEN=dp.st.prd.xxxx        # service token, access: read, config ponteguai-infra/prd. Keep it in a root-only file or `doppler configure set token`
+cd ponteguai-infra
+bash scripts/compose.sh config -q          # same as `docker compose config -q`, with Doppler's values
 ```
+
+Everywhere below, `docker compose <args>` means `bash scripts/compose.sh <args>` from the repository root (or `doppler run -- docker compose <args>` from `compose/`). A plain `docker compose up -d` without Doppler would start containers with empty settings. Changing a secret in Doppler does not touch running containers: run `bash scripts/compose.sh up -d api` (or `mcp`) to restart with the new value. Without Doppler, the old way still works: `cp .env.example .env && chmod 600 .env`, then plain `docker compose`.
 
 Production values that differ from the local defaults:
 
@@ -245,21 +251,18 @@ Production values that differ from the local defaults:
 | `ACME_CA` | **empty** (Let's Encrypt production); the staging directory only for the dry run above |
 | `API_TRUST_PROXY_HOPS`, `MCP_TRUST_PROXY_HOPS` | `1` = Caddy only (the default path): Caddy hands the api one `X-Forwarded-For` value, the client's address, and ignores any value the client sent ([caddy/README](../caddy/README.md#real-client-ip)); `2` only with the optional Cloudflare proxy; `0` would make every visitor share Caddy's allowance |
 | `DATABASE_URL`, `DATABASE_MIGRATION_URL` | the Supabase strings (see [1. Supabase](#1-supabase)) |
-| `KEK_PROVIDER`, `AWS_KMS_KEY_ID`, `AWS_REGION` | `aws-kms` plus the key and its region; the api refuses to boot in production on `local` unless `ALLOW_LOCAL_KEK=true`. Off AWS also set `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` of an IAM user limited to `kms:Encrypt`/`kms:Decrypt` on that key |
-| `ALLOW_LOCAL_KEK` | `false` (the example sets `true` for laptops) |
 | `REDIS_URL` | **empty** with one api instance and no managed Redis (limits are per process; the api warns, which is fine for one instance). Using **Upstash** (`rediss://default:<password>@<name>.upstash.io:6379`, no compose profile): create the database in the region closest to the VPS, set a budget in the Upstash console, and run `docker compose run --rm --no-deps api node dist/cli/doctor.js` to check the connection (it also pings Redis) |
 | `MCP_STOREFRONT_API_URL` | **empty** (the example sets a local `http://api:3001`; empty gives `https://api.<PLATFORM_DOMAIN>`) |
-| `MASTER_KEY` | freshly generated, see [env-matrix](env-matrix.md) |
+| `MASTER_KEY` | freshly generated, see [env-matrix](env-matrix.md). Required in production; it is the only key-encryption key, so back it up apart from the database and never change it afterwards (existing secrets would become unreadable) |
 | `FRONTEND_TRUST_TOKEN` | freshly generated, 32+ characters; **the same value goes into the storefront Vercel project** ([step 4](#frontend-trust-token)) |
 | `FRONTEND_RATE_LIMIT_PER_MINUTE` | leave empty (default 6000): the shared bucket for storefront server calls that carry the token but no buyer address ([step 4](#frontend-trust-token)) |
 | `VERCEL_API_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID` | from [step 4](#vercel-api-token-and-project-id-for-the-api): token with access to the team, the **storefront** project's id, the team id. Production without them answers `422` when a tenant adds a domain |
 | `CLERK_*` | **production** Clerk instance keys (`sk_live_`; `CLERK_PUBLISHABLE_KEY` = the `pk_live_` key if you use AI access) |
-| `STRIPE_*` | live-mode values, only after the test-clock validation. **No plan variables:** the plans live in the database ([Upgrade: subscription plans](#upgrade-subscription-plans-in-the-database-migration-0025), [6. Stripe](#6-stripe)) |
+| `STRIPE_*` | live-mode values, only after the test-clock validation. **No plan variables:** the plans live in the database ([Plans: the first deploy](#plans-the-first-deploy), [6. Stripe](#6-stripe)) |
 | `EMAIL_*` | your providers; `EMAIL_FROM` authorized everywhere |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `STORAGE_BUCKET` | the project URL, its service-role key (server-side secret) and the bucket name (default `ponteguai-public`); see [Storage](#storage-uploads) |
-| `CLERK_API_URL` | **leave empty** (tests and fakes only; the api then calls Clerk's own Backend API) |
 | `AUDIT_RETENTION_DAYS` | default `730`; decide the real period with counsel ([operations](operations.md#6-data-retention-and-lgpd-notes)) |
-| `METRICS_TOKEN`, `SENTRY_DSN` | a 32+ character token for the metrics scraper, the Sentry DSN (the release id is the `version` of the api's `package.json`) |
+| `SENTRY_DSN` | the Sentry DSN (the release id is the `version` of the api's `package.json`) |
 | `ENABLE_ADMIN_OPENAPI` | leave unset (off in production) |
 | `MCP_ENABLED`, `MCP_RESOURCE_URL`, `CLERK_PUBLISHABLE_KEY` | leave `MCP_ENABLED=false` until you follow [Enable AI access](#enable-ai-access-optional) |
 | `DOMAIN_CNAME_TARGET`, `CLOUDFLARE_*`, `INTERNAL_API_TOKEN`, `NEXT_PUBLIC_*` | **not used on the VPS** any more (`NEXT_PUBLIC_*` belong to the Vercel projects) |
@@ -281,61 +284,37 @@ docker compose logs -f --tail=100 api caddy
 ```
 
 `up` runs `migrate` again as a dependency of `api` (it is idempotent and takes an advisory lock), so the explicit run
-is only there to see migration failures before anything else changes. Migration `0023` puts every existing custom domain back to `pending`: **announce it to tenants before deploying** ([operations](operations.md#519-announcing-the-domain-reset-migration-0023)).
-Migration `0024` (store test mode) needs a one-off job afterwards: [Upgrade: store test mode](#upgrade-store-test-mode-migration-0024). Migration `0025` (plans in the database) needs the plans loaded **before the new api takes traffic** on an existing deployment: [Upgrade: subscription plans](#upgrade-subscription-plans-in-the-database-migration-0025).
+is only there to see migration failures before anything else changes. The schema is **one baseline migration** (`0001_init.sql`, the squash of the migrations written during development: nothing had been deployed yet), and every later change is a new numbered file. So a first deploy has no upgrade steps: no backfill, no plan import, no domain reset to announce.
 
 Then make sure the `api` and `mcp` DNS records (DNS only) exist and resolve to this VPS if you have not yet: Caddy asks Let's Encrypt for the certificates when it starts, and `docker compose logs caddy` must show `certificate obtained successfully` for both names.
 
-### Upgrade: store test mode (migration 0024)
+### Plans: the first deploy
 
-Release with the **store test mode** (api `0024_store_test_mode.sql`: `payment_credentials.mode`, `orders.is_test`). The migration is additive (expand), so the previous api keeps working against it, but it **cannot decrypt** secrets: every existing Pagar.me credential starts as `live`.
-A store whose tenant saved a sandbox key (`sk_test_...`) before this release therefore reads as live (its orders would count as revenue and in the fee base) until the one-off backfill sets the mode from the key. Run it **before announcing the release to tenants**, and keep the window between the migration and the backfill short:
+The baseline migration seeds exactly one plan, the **default** (`default` / "Padrão": no price, fee 0, unlimited, trial 0), which applies to every tenant without an entitled subscription. **Paid plans are not created by the migration.**
 
-```bash
-docker compose run --rm migrate                                    # applies 0024; safe to repeat
-docker compose run --rm --no-deps api node dist/cli/credentials-backfill-mode.js --dry-run   # decrypts and reports counts and row ids; writes nothing
-docker compose run --rm --no-deps api node dist/cli/credentials-backfill-mode.js             # the real run
-docker compose up -d                                               # new api
-docker compose run --rm --no-deps api node dist/cli/credentials-backfill-mode.js --dry-run   # again: nothing left to change
+**Create the plans through the admin API.** There is no dashboard screen for plans yet. After `migrate` and `up -d`, with Stripe configured ([6. Stripe](#6-stripe)) and your Clerk admin role set ([5. Clerk production](#5-clerk-production)), call `/v1/admin/billing/plans` with your admin session token (see [the launch plans](#launch-plans-prices-fees-and-limits) below for the values). Edit the **default** plan first (`PATCH /v1/admin/billing/plans/<id>`): it applies to tenants without a subscription, so **give it restrictive limits**; its fee is never collected because there is no invoice to add it to (the doctor warns while it is still fee 0 and unlimited). Then create each paid plan with `POST`: key (an immutable slug), name, description, `feeBps`, the six limits (stores, members, WhatsApp numbers, AI agents, AI replies per month, design runs per month; `null` = unlimited), trial days, sort order, and either a **monthly price in cents** (`monthlyPriceCents`: the api creates the Stripe product and a monthly BRL price itself) or an existing `price_...` (`stripePriceId`: the api checks it: active, recurring monthly, BRL). Without Stripe configured, paid plans and price changes answer `422 billing_not_configured`; only the default plan can be edited.
+
+#### Launch plans (prices, fees and limits)
+
+The ladder was sized so that the **cheapest plan covers a VPS plus its AI costs by itself**, and the fee falls as the plan grows (3% / 2% / 1%). Assumptions (estimates, measure and revisit in the first weeks): VPS about R$110/month, an AI reply about R$0.02, a design run about R$0.30, Stripe about 3.99% + R$0.39 per invoice.
+
+| Plan | `key` | `monthlyPriceCents` | `feeBps` | stores | members | channels | agents | `aiRepliesPerMonth` | `designRunsPerMonth` | `trialDays` | `sortOrder` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Start | `start` | 14900 | 300 | 1 | 2 | 1 | 1 | 500 | 20 | 14 | 10 |
+| Pro | `pro` | 29900 | 200 | 3 | 5 | 3 | 3 | 2000 | 100 | 14 | 20 |
+| Scale | `scale` | 59900 | 100 | `null` | `null` | 10 | 10 | 10000 | 400 | 14 | 30 |
+| Padrão (default plan, edit it) | `default` | none | 0 (never collected) | 1 | 1 | 0 | 0 | 0 | 3 | 0 | 0 |
+
+Why these numbers: a Start tenant at the AI cap costs about R$16 and leaves about R$127 a month after Stripe, more than the VPS; Pro leaves about R$217 and Scale about R$255 at the cap with no sales (the old R$249 Scale lost about R$81 a month at the AI cap). A store pays the least on Start below R$15,000 of monthly sales, on Pro between R$15,000 and R$30,000, and on Scale above R$30,000. Example body:
+
+```json
+POST /v1/admin/billing/plans
+{ "key": "start", "name": "Start", "description": "Para começar a vender", "feeBps": 300, "trialDays": 14, "sortOrder": 10,
+  "monthlyPriceCents": 14900,
+  "limits": { "stores": 1, "members": 2, "channels": 1, "agents": 1, "aiRepliesPerMonth": 500, "designRunsPerMonth": 20 } }
 ```
 
-- The command is `pnpm run credentials:backfill-mode:prod` in the api repository; the runtime image has **no pnpm**, so call `node dist/cli/credentials-backfill-mode.js` as above. From source (the `tools` profile) it is `docker compose run --rm tools pnpm run credentials:backfill-mode --dry-run`.
-- It needs the same environment as the api (`DATABASE_URL` as the **runtime** role, and the KEK: `KEK_PROVIDER`, `AWS_KMS_KEY_ID` or `MASTER_KEY`, plus `AWS_KMS_PREVIOUS_KEY_IDS` if you rotated). It decrypts each Pagar.me secret inside a tenant-scoped transaction and writes only the derived `mode`; it prints counts and row ids, never secrets.
-- **Dry run first**, read the counts (how many credentials would become `test`), then the real run. Options: `--batch-size`, `--tenant=<id>` (repeatable), `--after=<tenant-id>` to resume an interrupted run.
-- **Idempotent and safe to interrupt**: it never overwrites a row a tenant replaced meanwhile, and a second run changes nothing. It exits `1` when a credential could not be read (an old KEK missing, the key service down): fix the cause and run again.
-- Orders already placed are **not** reclassified (`is_test` is set at creation and never rewritten): a sandbox order placed before the backfill stays a live order. Do it before the release is announced, and check the tenants it flipped afterwards (`GET /v1/admin/tenants/:id`, `stores[].paymentsMode`; [operations 5.23](operations.md#523-orders-counted-and-not-counted-in-the-fee-base)).
-- On a **first deploy** there are no credentials yet: the dry run reports nothing to do. Run it anyway; it is a cheap check that the KEK works.
-- The public profile (`testMode`) is cached up to 60 seconds, so a store shows its banner within a minute of the change.
-
-### Upgrade: subscription plans in the database (migration 0025)
-
-Release that moves the plans from `BILLING_PLANS` / `BILLING_TRIAL_DAYS` into the database (tables `billing_plans`, `billing_plan_prices`; `subscriptions.stripe_price_id`). Migration `0025` seeds exactly one plan, the **default** (`default` / "Padrão": no price, fee 0, unlimited, trial 0), which applies to every tenant without an entitled subscription. **Paid plans are not created by the migration**, so:
-
-> **Deploy-order risk.** Until the paid plans exist in the database, a tenant that already pays is treated as being on the default plan (its fee and limits change). On an existing deployment, load the plans **before the new api version takes traffic**: `pull`, `migrate`, **import**, then `up -d`.
-
-**A. Existing deployment (a `BILLING_PLANS` value in `.env`): import it, once.**
-
-```bash
-export API_TAG=<new version>                                       # or edit .env
-docker compose pull                                                # or: docker compose build; the old containers keep serving
-docker compose run --rm migrate                                    # applies 0025; safe to repeat
-sed -n 's/^BILLING_PLANS=//p' .env > plans.json && chmod 644 plans.json   # the OLD value, one JSON line; remove surrounding quotes if there are any
-docker compose run --rm --no-deps -v "$PWD/plans.json:/app/plans.json:ro" api \
-  node dist/cli/billing-import-plans.js --file /app/plans.json --dry-run --trial-days=<old BILLING_TRIAL_DAYS>   # reads and validates, writes nothing
-docker compose run --rm --no-deps -v "$PWD/plans.json:/app/plans.json:ro" api \
-  node dist/cli/billing-import-plans.js --file /app/plans.json --trial-days=<old BILLING_TRIAL_DAYS>             # the real run
-docker compose up -d                                               # the new api takes traffic with the plans already in place
-docker compose run --rm --no-deps api node dist/cli/doctor.js      # `billing plans` and `stripe: plan prices` must not FAIL
-rm plans.json
-```
-
-- The command is `pnpm run billing:import-plans -- --file plans.json [--dry-run] [--trial-days=N]` in the api repository (`billing:import-plans:prod` = `node dist/cli/billing-import-plans.js`); the runtime image has **no pnpm**, hence `node dist/cli/...` and the mounted file. It needs the api's environment (`DATABASE_URL` as the **runtime** role; with `STRIPE_SECRET_KEY` set it also checks every price against Stripe).
-- It accepts the **old** `BILLING_PLANS` JSON shape and **creates nothing in Stripe**: the existing `price_...` ids are adopted. The plan with `"stripePriceId": null` fills the seeded default plan (name, fee, limits) while that plan is still untouched. `--trial-days` replaces `BILLING_TRIAL_DAYS` (applied to the imported paid plans; leave it out for 0).
-- **Dry run first**, read what it would create, then the real run. It is **idempotent by plan key**: plans that already exist are never overwritten, so an admin's later edits in `/admin/plans` survive a rerun.
-- Existing subscriptions keep working: they resolve to the imported plans through their Stripe price. Afterwards remove `BILLING_PLANS`, `BILLING_TRIAL_DAYS` and `PLATFORM_ADMIN_USER_IDS` from `.env` (the api logs one warning per leftover variable and ignores them), and give yourself the Clerk admin role ([5. Clerk production](#5-clerk-production)): the old allowlist no longer grants anything.
-- The running api instances pick the plans up within the plan cache (30 s).
-
-**B. First deploy (nothing to import): create the plans in the admin screen.** After `migrate` and `up -d`, with Stripe configured ([6. Stripe](#6-stripe)) and your Clerk admin role set ([5. Clerk production](#5-clerk-production)), open `https://app.ponteguai.com.br/admin/plans`: edit the **default** plan first (its fee and limits apply to tenants without a subscription; the doctor warns while it is still fee 0 and unlimited), then create each paid plan: key (an immutable slug), name, description, fee, limits (empty = unlimited), trial days, sort order, and either a **monthly price in cents** (the api creates the Stripe product and a monthly BRL price itself) or an existing `price_...` to adopt (the api checks it: active, recurring monthly, BRL). The same operations exist as `/v1/admin/billing/plans` for scripts. Without Stripe configured, paid plans and price changes answer `422 billing_not_configured`; only the default plan can be edited.
+A fee or price change applies from the next renewal invoice (price changes create a new Stripe price; subscribers keep theirs).
 
 Either way, finish with the doctor (below) and the plan checks of [sandbox-validation section 5](sandbox-validation.md#5-stripe-billing-and-test-clocks). Day-two runbooks (price, fee, archiving): [operations 5.24](operations.md#524-subscription-plans-prices-fees-and-archiving).
 
@@ -545,17 +524,17 @@ Sign in at `app.`, create a company, a store and a product, and open `https://po
 ## 6. Stripe
 
 Live mode only after the test-clock validation ([sandbox-validation section 5](sandbox-validation.md#5-stripe-billing-and-test-clocks)). Set `STRIPE_SECRET_KEY` (live key or a restricted key) and `STRIPE_WEBHOOK_SECRET` on the VPS, register the webhook of
-[the table above](#register-the-webhooks). Stripe's return URLs use `APP_URL` (`https://app.ponteguai.com.br`). **There are no price ids to put in `.env`:** the plans live in the database ([Upgrade: subscription plans](#upgrade-subscription-plans-in-the-database-migration-0025)).
+[the table above](#register-the-webhooks). Stripe's return URLs use `APP_URL` (`https://app.ponteguai.com.br`). **There are no price ids to put in `.env`:** the plans live in the database ([Plans: the first deploy](#plans-the-first-deploy)).
 
 Stripe prerequisites per plan:
 
-1. Nothing to create by hand when the api makes the price: `POST /v1/admin/billing/plans` (the `/admin/plans` screen) with a monthly price in cents creates the **Stripe product and a monthly BRL price itself**. To reuse an existing price, give its `price_...` id: it must be **active, recurring monthly and in BRL** (the api reads the amount from Stripe and refuses anything else). Fees are charged in BRL only.
+1. Nothing to create by hand when the api makes the price: `POST /v1/admin/billing/plans` with a monthly price in cents creates the **Stripe product and a monthly BRL price itself**. To reuse an existing price, give its `price_...` id: it must be **active, recurring monthly and in BRL** (the api reads the amount from Stripe and refuses anything else). Fees are charged in BRL only.
 2. **Customer portal** activated (Stripe Dashboard > Settings > Billing > Customer portal) with plan switching and cancellation enabled: tenants change plan and cancel there. When a price changes, the api adds the new price to the *default* portal configuration's allowed subscription updates; if there is no default configuration with plan switching enabled, or Stripe refuses, the answer says `portalSync: "manual"` and you add the price by hand ([operations 5.24](operations.md#524-subscription-plans-prices-fees-and-archiving)).
 3. The webhook endpoint with the events listed above (`invoice.created` is what adds the fee: a healthy endpoint is part of billing).
 
 ## 7. E-mail
 
-One platform sender, `no-reply@ponteguai.com.br`: authorize `EMAIL_FROM` at every provider in `EMAIL_PROVIDERS`, publish SPF, DKIM and DMARC (DNS only, in Cloudflare), and keep inbound `suporte@`/`contato@` on Cloudflare Email Routing
+One platform sender, `nao-responda@ponteguai.com.br`: authorize `EMAIL_FROM` at every provider in `EMAIL_PROVIDERS`, publish SPF, DKIM and DMARC (DNS only, in Cloudflare), and keep inbound `suporte@`/`contato@` on Cloudflare Email Routing
 ([domain-plan](domain-plan.md#e-mail)). Send a team invitation to verify every provider in the chain.
 
 ## 8. First-deploy checklist
@@ -564,7 +543,7 @@ Infrastructure
 - [ ] Nameservers at Registro.br point to Cloudflare; every record is **DNS only (grey)** (the proxy is [optional, later](#turn-on-the-cloudflare-proxy-optional))
 - [ ] Records: `api`, `mcp` as `A` to the VPS (DNS only, resolving **before** Caddy's first start); apex, `www`, `app`, `docs` **DNS only** with the values Vercel showed; no wildcard, no `cdn.` record
 - [ ] Supabase roles created, `platform_app` is `NOSUPERUSER NOBYPASSRLS` (`select rolname, rolsuper, rolbypassrls from pg_roles where rolname like 'platform%';`)
-- [ ] `docker compose run --rm migrate` printed `migrations up to date` (the schema is at the latest migration, 0024 at the time of writing)
+- [ ] `docker compose run --rm migrate` printed `migrations up to date` (the schema is the baseline `0001_init.sql`, plus any later numbered file)
 - [ ] VPS firewall (provider level) allows 80/443 (tcp, and 443/udp) from anywhere and SSH only from you; `docker compose config --services` lists exactly `migrate api mcp caddy`; all services `healthy`
 - [ ] Caddy logged `certificate obtained successfully` for `api.` and `mcp.` (staging dry run done first); `curl -vI https://api.ponteguai.com.br/health/live` shows a Let's Encrypt issuer; `/metrics` is 404
 - [ ] Storage bucket created (`storage-setup`), `SUPABASE_SERVICE_ROLE_KEY` set on the VPS only, Data API disabled
@@ -577,23 +556,20 @@ Infrastructure
 Application
 - [ ] Clerk production instance: `app.` origin in `CLERK_AUTHORIZED_PARTIES`, you can sign in and create a company
 - [ ] Clerk, Stripe webhooks registered and delivering (2xx)
-- [ ] **Plans exist in the database** and match Stripe: on an existing deployment the `billing:import-plans` import ran (dry run first) **before the new api took traffic**; on a first deploy the default plan was edited and the paid plans created in `/admin/plans`; `BILLING_PLANS`/`BILLING_TRIAL_DAYS` removed from `.env`; the doctor's `billing plans` has no WARN and `stripe: plan prices` PASSes; test-clock run done ([sandbox-validation](sandbox-validation.md))
+- [ ] **Plans exist in the database** and match Stripe: on an existing deployment the `billing:import-plans` import ran (dry run first) **before the new api took traffic**; on a first deploy the default plan was edited and the paid plans created through `/v1/admin/billing/plans` ([launch plans](#launch-plans-prices-fees-and-limits)); `BILLING_PLANS`/`BILLING_TRIAL_DAYS` removed from `.env`; the doctor's `billing plans` has no WARN and `stripe: plan prices` PASSes; test-clock run done ([sandbox-validation](sandbox-validation.md))
 - [ ] One store created, a product published, `https://ponteguai.com.br/<slug>` loads with a valid certificate
 - [ ] Sandbox payment with a tenant Pagar.me test key paid and marked paid by the webhook; the store reads `paymentsMode: test` and the order `isTest` ([sandbox-validation](sandbox-validation.md#4-pagarme))
-- [ ] **Upgrading an existing deployment:** after migration `0024`, `credentials-backfill-mode` ran (dry run first, then real, then a second dry run that finds nothing) **before** the release was announced to tenants ([Upgrade: store test mode](#upgrade-store-test-mode-migration-0024)); on a first deploy the dry run is a no-op that proves the KEK works
 - [ ] An e-mail (invitation) arrives from every provider in the chain
 - [ ] **A real tenant domain is added in the dashboard, shows DNS instructions, becomes active after the records are set, and serves the store with a Vercel certificate** ([sandbox-validation section 8](sandbox-validation.md#8-custom-domains-vercel))
 - [ ] An image uploaded from the dashboard appears on the storefront; a Pagar.me sandbox **refund** (card) reconciles ([sandbox-validation](sandbox-validation.md#4-pagarme))
 - [ ] You are a platform admin by Clerk **public metadata** `{"role":"admin"}` (not unsafe metadata): `GET /v1/admin/overview` with your session token answers 200 (within 30 s of setting it), a signed-in non-admin gets 404, no token 401; the old `PLATFORM_ADMIN_USER_IDS` is gone from `.env`; Clerk Dashboard seats reviewed
 - [ ] Scheduled jobs installed: weekly `storage-sweep`, monthly `audit-purge` (dry runs reviewed first) ([Operate](#operate))
 - [ ] `docker compose run --rm --no-deps api node dist/cli/doctor.js` (`pnpm run doctor:prod`, in the runtime image) is green with the production environment
-- [ ] `KEK_PROVIDER=aws-kms` in production and `node dist/cli/kek-rewrap.js` run (`docker compose run --rm --no-deps api node dist/cli/kek-rewrap.js`), so no secret is still wrapped by the local key
-- [ ] Tenants with a custom domain were **announced** that their domains were reset to `pending` and what to do ([operations 5.19](operations.md#519-announcing-the-domain-reset-migration-0023))
-- [ ] **Enable AI access (optional)**, only if you decided to offer it: migration `0022` applied; Clerk Dashboard *Agents → MCP servers* has `https://api.ponteguai.com.br/mcp`, **Include Audience** on, refresh-token grace period 30 s; `MCP_ENABLED=true`, `MCP_RESOURCE_URL`, `CLERK_PUBLISHABLE_KEY` set; `doctor` check `mcp server` is PASS; the metadata URL answers 200 and a bare `POST /mcp` answers 401 with `WWW-Authenticate`; one real sign-in from each client done ([steps](#enable-ai-access-optional)). Otherwise leave `MCP_ENABLED=false` and confirm `https://api.ponteguai.com.br/mcp` answers 404
+- [ ] **Enable AI access (optional)**, only if you decided to offer it: Clerk Dashboard *Agents → MCP servers* has `https://api.ponteguai.com.br/mcp`, **Include Audience** on, refresh-token grace period 30 s; `MCP_ENABLED=true`, `MCP_RESOURCE_URL`, `CLERK_PUBLISHABLE_KEY` set; `doctor` check `mcp server` is PASS; the metadata URL answers 200 and a bare `POST /mcp` answers 401 with `WWW-Authenticate`; one real sign-in from each client done ([steps](#enable-ai-access-optional)). Otherwise leave `MCP_ENABLED=false` and confirm `https://api.ponteguai.com.br/mcp` answers 404
 
 Operations
 - [ ] Backups: Supabase plan with daily backups/PITR confirmed; a **restore test** done
-- [ ] `MASTER_KEY` (or the KMS key policy) backed up separately from the database
+- [ ] `MASTER_KEY` backed up separately from the database
 - [ ] The audit log is covered by the backups too (it is append-only; retention only through `audit-purge`)
 - [ ] Uptime checks on `api/health/live` and `api/health/ready`, on the storefront apex (and `/docs`) and `app.`; alerts routed to a person ([operations](operations.md))
 - [ ] Image tags, compose commit and the Vercel deployment ids recorded (release notes) so you can roll back
@@ -610,7 +586,7 @@ Prerequisites: the production Caddyfile (it routes `/mcp` and the discovery docu
 [caddy/README.md](../caddy/README.md#authenticated-mcp-ai-access-on-the-api-host)), a Clerk **production** instance, and the
 api reachable from the internet on a public HTTPS name (Clerk's checks and cloud connectors such as Claude's call it from outside). With the default DNS-only edge nothing limits the request time; with the optional Cloudflare proxy on, its **125 s** read timeout still sits above the api's 120 s ceiling for a tool call.
 
-1. **Migration `0022_mcp_ai_access.sql`** (adds `tenants.ai_access_enabled`, default `false`, and the audit actor type `mcp`):
+1. **Database** (part of the baseline migration: `tenants.ai_access_enabled`, default `false`, and the audit actor type `mcp`):
    `docker compose run --rm migrate` must print `migrations up to date`. Nothing changes for any company until its owner opts in.
 2. **Clerk Dashboard** (production instance): *Agents → MCP servers* → add the **full MCP URL**,
    `https://api.ponteguai.com.br/mcp` (exactly the string you will put in `MCP_RESOURCE_URL`); turn **Include Audience** on (tokens then
@@ -658,7 +634,10 @@ the routes answer 404). The migration needs no rollback: the column is ignored w
 | `compose/.env`, mode `600`, owner `deploy` | Start here (VPS) | Never in git (`.gitignore` covers it); back it up in a password manager |
 | Vercel project environment variables | Frontends | Mark secrets (`CLERK_SECRET_KEY`, `FRONTEND_TRUST_TOKEN`) as **Sensitive** where Vercel offers it (*verify the option*); only `NEXT_PUBLIC_*` values are exposed to browsers |
 | `sops` + `age` encrypted `compose/.env.enc` in a **private** repo | Team deploys | Decrypt at deploy time: `sops -d .env.enc > .env`. *Unverified here* |
-| KMS (`KEK_PROVIDER=aws-kms`) | Production | Takes the key-wrapping key out of the host; `MASTER_KEY` stays as a secret (preview tokens, pre-KMS ciphertexts). See [architecture](architecture.md) |
+
+`MASTER_KEY` lives in the api's process environment, next to the database it protects: anyone who can read both can decrypt
+every tenant's gateway keys and webhook secrets. Keep the VPS and `compose/.env` tight (mode `600`, SSH restricted), and back
+the key up apart from the database. A KMS-backed key provider is not implemented.
 
 Rotation cadence and blast radius per secret: [env-matrix.md](env-matrix.md#secrets-inventory). The apps read secrets from
 environment variables only, so Docker/Swarm file secrets would need an entrypoint wrapper. Never pass secrets as build
@@ -701,10 +680,9 @@ Order of a release that changes the api contract: **api first** (expand), then t
 - **Restore test (monthly, and before launch):** restore the latest dump or a PITR point into a **scratch Supabase project**
   (never over production), run the migrations runner (it should report up to date), point a staging api at it and
   check: sign-in, a store's public page, `select count(*)` on `orders`, and that a Pagar.me credential **decrypts**
-  (this proves you hold the right `MASTER_KEY`/KMS key).
-- **The database backup is useless for payment credentials without the KEK.** Back up `MASTER_KEY`/`MASTER_KEY_ID`
-  separately from the dump (password manager + offline copy); with KMS, protect the key (deletion window, key policy,
-  multi-region if available).
+  (this proves you hold the right `MASTER_KEY`).
+- **The database backup is useless for payment credentials without `MASTER_KEY`.** Back up `MASTER_KEY`/`MASTER_KEY_ID`
+  separately from the dump (password manager + offline copy).
 - Also back up: `compose/.env` (secrets), the `caddy_data` volume (Let's Encrypt account and certificates; with the proxy variant also the Origin CA key/certificate), **the list of Vercel environment variables** (a Vercel project can be rebuilt from Git, its variables cannot) and Evolution's Postgres and
   `evolution_instances` volume if WhatsApp is on (otherwise every tenant must re-scan the QR code).
 - The tenants' custom domains live in **two** places: the api's `store_domains` table and the storefront project's domain list on Vercel. After restoring the database to a point in time, run **verify** on domains that

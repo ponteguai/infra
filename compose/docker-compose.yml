@@ -97,20 +97,10 @@ services:
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
       MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY in compose/.env - 32 random bytes in base64, see docs/env-matrix.md}
       MASTER_KEY_ID: ${MASTER_KEY_ID:-local-1}
-      # Production refuses to boot with KEK_PROVIDER=local unless ALLOW_LOCAL_KEK=true (development only)
-      KEK_PROVIDER: ${KEK_PROVIDER:-local}
-      ALLOW_LOCAL_KEK: ${ALLOW_LOCAL_KEK:-false}
-      AWS_KMS_KEY_ID: ${AWS_KMS_KEY_ID:-}
-      AWS_KMS_PREVIOUS_KEY_IDS: ${AWS_KMS_PREVIOUS_KEY_IDS:-}
-      AWS_REGION: ${AWS_REGION:-}
-      # Standard AWS SDK credentials, only for hosts that are not on AWS (prefer a role where one exists)
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       REDIS_URL: ${REDIS_URL:-}
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-}
       REDIS_CONNECT_TIMEOUT_MS: ${REDIS_CONNECT_TIMEOUT_MS:-}
       REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-}
-      METRICS_TOKEN: ${METRICS_TOKEN:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
       AI_WORKER_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-}
       AI_WORKER_POLL_MS: ${AI_WORKER_POLL_MS:-}
@@ -129,7 +119,6 @@ services:
       SUPABASE_URL: ${SUPABASE_URL:-}
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
       STORAGE_BUCKET: ${STORAGE_BUCKET:-}
-      STORAGE_PUBLIC_BASE_URL: ${STORAGE_PUBLIC_BASE_URL:-}
       STORAGE_LOCAL_DIR: ${STORAGE_LOCAL_DIR:-}
       UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-}
       UPLOADS_PER_STORE_PER_MINUTE: ${UPLOADS_PER_STORE_PER_MINUTE:-}
@@ -141,8 +130,6 @@ services:
       AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-}
       CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:?Clerk secret key (sk_...)}
       CLERK_JWT_KEY: ${CLERK_JWT_KEY:-}
-      # Tests/fakes only: Clerk's Backend API base URL for the platform-admin lookup (https in production). Leave empty.
-      CLERK_API_URL: ${CLERK_API_URL:-}
       CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:-https://app.${PLATFORM_DOMAIN:-localhost}}
       CLERK_WEBHOOK_SECRET: ${CLERK_WEBHOOK_SECRET:-}
       # Authenticated MCP server of the api (AI clients). Off unless MCP_ENABLED=true; see docs/deploy.md "Enable AI access".
@@ -159,7 +146,6 @@ services:
       VERCEL_API_TOKEN: ${VERCEL_API_TOKEN:-}
       VERCEL_PROJECT_ID: ${VERCEL_PROJECT_ID:-}
       VERCEL_TEAM_ID: ${VERCEL_TEAM_ID:-}
-      VERCEL_API_URL: ${VERCEL_API_URL:-}
       # Shared secret (min 32 chars), the SAME value as the storefront's: its server sends it with X-Client-Ip so rate limits see the
       # visitor and not Vercel's shared egress IPs. Empty = the headers are ignored.
       FRONTEND_TRUST_TOKEN: ${FRONTEND_TRUST_TOKEN:-}
@@ -195,6 +181,7 @@ services:
       SMTP_SECURE: ${SMTP_SECURE:-}
       EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
       EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_INSTANCE_PREFIX: ${EVOLUTION_INSTANCE_PREFIX:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_API_URL: ${LLM_API_URL:-https://ai-gateway.vercel.sh/v1}
       LLM_MODEL: ${LLM_MODEL:-openai/gpt-4o-mini}

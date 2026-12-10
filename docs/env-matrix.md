@@ -38,8 +38,6 @@ variable documented in the service tables below.
 | `ORIGIN_KEY` | no | yes (the file) | `/etc/caddy/origin/origin.key` | **Cloudflare-proxy variant only**: path of the matching private key. The path is not secret; the file is. | Cloudflare > SSL/TLS > Origin Server |
 | `API_TRUST_PROXY_HOPS` | no | no | `1` | Becomes the api's `TRUST_PROXY_HOPS`: proxies between the client and the api. **`1` = Caddy only** (default: DNS-only records; Caddy sends one `X-Forwarded-For` value, the TCP peer, and ignores what the client sent). **`2` = Cloudflare proxy + Caddy** (optional variant; `Caddyfile.cloudflare` also sends a single value, taken from `CF-Connecting-IP`, so `1` would give the same address). | topology |
 | `POSTGRES_OWNER_PASSWORD` | no | yes | `platform_owner` | Password of the owner role of the **local** Postgres container. Dev only. | you |
-| `AWS_ACCESS_KEY_ID` | only for KMS on a non-AWS host | yes | none | Standard AWS SDK credential of a dedicated IAM user limited to `kms:Encrypt`/`kms:Decrypt` on the key. Leave empty on AWS (use a role). Not read by the api's configuration schema. | AWS IAM |
-| `AWS_SECRET_ACCESS_KEY` | with `AWS_ACCESS_KEY_ID` | yes | none | Secret half of the same credential. | AWS IAM |
 | `EVOLUTION_DB_PASSWORD` | no | yes | `evolution` | Password of Evolution's own Postgres (profile `whatsapp`). | you |
 | `MCP_STOREFRONT_API_URL` | no | no | `https://api.<PLATFORM_DOMAIN>` | Becomes the MCP server's `STOREFRONT_API_URL`. | topology |
 | `MCP_STORE_SLUG` | no | no | empty | Becomes the MCP server's `STORE_SLUG`. | store owner |
@@ -70,8 +68,8 @@ Container-to-container URLs are fixed (`http://api:3001`). In production the das
 | `DATABASE_URL` | yes | yes | none | Runtime Postgres connection as **`platform_app`** (NOSUPERUSER, NOBYPASSRLS). Supabase: transaction pooler, port 6543. | Supabase > Connect, or your Postgres |
 | `DATABASE_POOL_MAX` | no | no | `10` | `pg` pool size per process (1-100). Mind `replicas x pool` against the pooler/database limit. | you |
 | `DATABASE_MIGRATION_URL` | for migrations | yes | none | Owner-role connection used **only** by the migration runner (`node dist/shared/infrastructure/persistence/migrate.js`, the `migrate` compose service; `pnpm run db:migrate` from source). Supabase: direct connection (5432) or session pooler. Not read by the running api. | Supabase > Connect |
-| `MASTER_KEY` | yes | yes | none | 32 random bytes in base64. The local key-encryption key for the secret vault (Pagar.me secret keys) **and** the HMAC root of design preview tokens; it stays required with `KEK_PROVIDER=aws-kms` (it decrypts older secrets until `kek:rewrap` ran). | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` |
-| `MASTER_KEY_ID` | no | no | `local-1` | Identifier (`[A-Za-z0-9_-]{1,32}`) of the active KEK; stored inside every ciphertext. Change it when rotating the key. | you |
+| `MASTER_KEY` | yes | yes | none | 32 random bytes in base64. Required in every environment, production included. The only key-encryption key of the secret vault (each secret has its own data key wrapped by it: Pagar.me secret keys, webhook secrets) **and** the HMAC root of design preview tokens. It lives in the api's environment: whoever can read it and the database can decrypt every tenant's secrets, so protect the `.env` and back it up apart from the database (losing it loses every stored secret). | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` |
+| `MASTER_KEY_ID` | no | no | `local-1` | Identifier (`[A-Za-z0-9_-]{1,32}`) of the key; stored inside every ciphertext. Do not change it for existing data. | you |
 | `TRUST_PROXY_HOPS` | no | no | `0` | Reverse proxies in front of the api, so rate limiting sees the real client IP (0-10). | topology (compose sets `1`: Caddy only; `2` with the optional Cloudflare proxy) |
 
 ### Authentication (Clerk)
@@ -82,7 +80,6 @@ Container-to-container URLs are fixed (`http://api:3001`). In production the das
 | `CLERK_JWT_KEY` | no (recommended) | no | none | PEM public key: verifies session tokens without a network call. `\n` escapes accepted. | Clerk dashboard > API keys > JWT public key |
 | `CLERK_AUTHORIZED_PARTIES` | prod | no | none | Comma-separated dashboard origins accepted in the token's `azp` claim. | your dashboard URL(s) |
 | `CLERK_WEBHOOK_SECRET` | no | yes | none | Signing secret (`whsec_...`) of `POST /webhooks/clerk`. Without it the endpoint answers 503 and users are provisioned on their first request. | Clerk dashboard > Webhooks |
-| `CLERK_API_URL` | no | no | Clerk's Backend API (`https://api.clerk.com`) | **Tests and fakes only: leave empty.** Base URL of the Clerk Backend API the api calls to read a user's `publicMetadata.role` on every `/v1/admin/*` request (https required in production). Not the platform-admin switch: who is an admin is a Clerk role, see [Carriers, platform admin and audit log](#carriers-platform-admin-and-audit-log-product-gaps-phase). | n/a |
 
 ### AI access: authenticated MCP server
 
@@ -116,7 +113,6 @@ ceiling for all of them. A hop count **larger** than the real chain lets a calle
 | `VERCEL_API_TOKEN` | if `VERCEL_PROJECT_ID` | **yes** | none | Vercel access token the api uses to add, verify and remove tenants' domains on the storefront project (sent as a bearer token; never logged or returned). Set with the project id or not at all; production without them answers `422` when a tenant adds a domain; outside production a development adapter is used. | Vercel > Account Settings > Tokens (scope: the production team) |
 | `VERCEL_PROJECT_ID` | if `VERCEL_API_TOKEN` | no | none | The **storefront** project's id (`prj_...`) or name. | Vercel > project > Settings > General |
 | `VERCEL_TEAM_ID` | no (needs the two above) | no | none | Team that owns the project (`team_...`), sent as `teamId`. Needed for a team project. | Vercel > Team Settings > General |
-| `VERCEL_API_URL` | no (needs the two above) | no | `https://api.vercel.com` | Base URL override, tests and fakes only. | n/a |
 | `FRONTEND_TRUST_TOKEN` | no | **yes** | none | Min 32 chars. Shared secret of the storefront's server: with `X-Frontend-Token` (+ `X-Client-Ip`) on `/v1/public/*` the rate limits count the buyer instead of Vercel's shared egress address. The **same value** goes into the storefront Vercel project, server-side only. Empty = the headers are ignored. | `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
 | `FRONTEND_RATE_LIMIT_PER_MINUTE` | no | no | `6000` (100-1000000) | Ceiling of the one shared bucket used by a valid `X-Frontend-Token` **without** `X-Client-Ip` (the storefront's server calls that carry no buyer address: host resolution, catalog reads). Token + address = the buyer's own bucket; no valid token = per-IP 120/min. | tuning ([operations 5.17](operations.md#517-rate-limit-429-storms-from-shared-ips)) |
 
@@ -159,12 +155,13 @@ authorized sender at every provider you enable.
 | Variable | Required | Secret | Default | Purpose | Where to obtain |
 |---|---|---|---|---|---|
 | `EVOLUTION_API_URL` | if `EVOLUTION_API_KEY` | no | none | Evolution API base URL. Set with the key or not at all; without it channels cannot be created. | your Evolution deployment (`http://evolution:8080` in compose) |
-| `EVOLUTION_API_KEY` | if `EVOLUTION_API_URL` | yes | none | Evolution global API key (its `AUTHENTICATION_API_KEY`). | you generate it; Evolution reads the same value |
+| `EVOLUTION_API_KEY` | if `EVOLUTION_API_URL` | yes | none | Evolution global API key (its `AUTHENTICATION_API_KEY`), or, with `EVOLUTION_INSTANCE_PREFIX`, the gatekeeper project key. | you generate it; Evolution reads the same value (a project key: `add-project` on the gatekeeper) |
+| `EVOLUTION_INSTANCE_PREFIX` | no | no | none | Set when Evolution is shared behind a gatekeeper (e.g. `ponteguai-`): channels are created, connected and deleted through `<url>/gatekeeper` with the project key, instance names start with the prefix, and each instance's own token (returned at creation) is stored encrypted and used to read its state and send messages. Needs the URL and key. | the prefix registered for the project on the gatekeeper |
 | `LLM_API_KEY` | no | yes | none | OpenAI-compatible key, by default a **Vercel AI Gateway** API key. Without it conversations are stored but not answered and the design studio is off. | Vercel dashboard > AI Gateway (or the provider, when `LLM_API_URL` points elsewhere) |
 | `LLM_API_URL` | no | no | `https://ai-gateway.vercel.sh/v1` | OpenAI-compatible base URL. Another provider directly, e.g. Gemini: `https://generativelanguage.googleapis.com/v1beta/openai`. | provider docs |
 | `LLM_MODEL` | no | no | `openai/gpt-4o-mini` | Model of the WhatsApp agents. On the Gateway ids are `provider/model` (a bare name fails the boot); with another endpoint use its own names (Gemini: `gemini-2.5-flash`). | provider docs |
 | `DESIGN_LLM_MODEL` | no | no | `LLM_MODEL` | Model for store design suggestions; must accept images (same `provider/model` rule on the Gateway). | provider docs |
-| `DESIGN_AI_PER_HOUR` | no | no | `10` | Design suggestions per tenant per hour (1-1000); each is a paid call. | cost decision |
+| `DESIGN_AI_PER_HOUR` | no | no | `10` | Design suggestions per tenant per hour (1-1000); each is a paid call. A platform-wide cost guard on top of the plan's `designRunsPerMonth` limit. | cost decision |
 | `AI_DEBOUNCE_MS` | no | no | `1500` | How long an agent waits for follow-up messages before answering (0-30000). | tuning |
 
 ### Billing (Stripe)
@@ -172,9 +169,10 @@ authorized sender at every provider you enable.
 Leave `STRIPE_SECRET_KEY` empty to run without plans or limits (no limits are enforced and every tenant behaves as on an unlimited
 plan). When it is set, `STRIPE_WEBHOOK_SECRET` and `APP_URL` are required.
 
-**The plans are not environment variables.** Price, fee, limits and trial days live in the database (tables `billing_plans` and
-`billing_plan_prices`, migration `0025`) and are managed by the platform admin in the dashboard's `/admin/plans` (API
-`/v1/admin/billing/plans`). `BILLING_PLANS` and `BILLING_TRIAL_DAYS` no longer exist: the api logs one warning at boot if they are
+**The plans are not environment variables.** Price, fee, limits (stores, members, WhatsApp numbers, AI agents, AI replies and design runs per month) and trial days live in the database (tables `billing_plans` and
+`billing_plan_prices`) and are managed by the platform admin through the API
+(`/v1/admin/billing/plans`; the dashboard has no screen for it yet). The launch values are in
+[deploy](deploy.md#launch-plans-prices-fees-and-limits). `BILLING_PLANS` and `BILLING_TRIAL_DAYS` no longer exist: the api logs one warning at boot if they are
 still set and ignores them. To carry an existing `BILLING_PLANS` value over, run the one-off import
 ([deploy](deploy.md#plans-the-first-deploy-and-upgrading-from-billing_plans)).
 
@@ -182,27 +180,17 @@ still set and ignores them. To carry an existing `BILLING_PLANS` value over, run
 |---|---|---|---|---|---|
 | `STRIPE_SECRET_KEY` | no | yes | none | Stripe API key (`sk_test_...`/`sk_live_...`, or a restricted key). With it the api can also create each plan's Stripe product and monthly BRL price itself. | Stripe > Developers > API keys |
 | `STRIPE_WEBHOOK_SECRET` | if `STRIPE_SECRET_KEY` | yes | none | Signing secret (`whsec_...`) of the endpoint `https://<api>/webhooks/stripe`. | Stripe > Developers > Webhooks (or `stripe listen` locally) |
-| `STRIPE_API_BASE_URL` | no | no | none | Points the SDK at a Stripe-compatible server (tests). **Never set in production.** | n/a |
 
-### Key management and shared state (hardening phase, in the api's code)
+### Shared state (hardening phase, in the api's code)
 
 | Variable | Required | Secret | Default | Purpose | Where to obtain |
 |---|---|---|---|---|---|
-| `KEK_PROVIDER` | prod | no | `local` | `local` wraps data keys with `MASTER_KEY`; `aws-kms` wraps them with AWS KMS (tenant + purpose as the KMS encryption context). | decision |
-| `ALLOW_LOCAL_KEK` | no | no | `false` | In production the api refuses to boot with `KEK_PROVIDER=local` unless this is `true` (a warning is logged). Development only. | decision |
-| `AWS_KMS_KEY_ID` | if `aws-kms` | no | none | Key id, key ARN, alias name or alias ARN of the wrapping key. | AWS KMS |
-| `AWS_REGION` | if `aws-kms` | no | none | Region of that key (e.g. `sa-east-1`). | AWS |
-| `AWS_KMS_PREVIOUS_KEY_IDS` | no | no | none | Comma-separated former KMS keys (written exactly as configured) that must still decrypt old secrets after a key change. | your key history |
 | `REDIS_URL` | prod with more than one replica | yes (may carry a password) | none (compose sets `redis://redis:6379`) | Shared rate-limit counters so every replica enforces the same limits (`rediss://` = TLS). Without it limits are per process (production warns). When Redis is down, read endpoints fail open and checkout, payment links and AI design suggestions fail closed (503). | the `redis` service, or a managed Redis (**Upstash**: `rediss://default:<password>@<name>.upstash.io:6379`; it bills per command and every rate-limited request is one command, so set a budget; use the region closest to the VPS because each command has a 500 ms timeout) |
 | `REDIS_KEY_PREFIX` | no | no | `ponteguai:` | Key prefix (letters, digits, `: _ -`, max 40). | n/a |
 | `REDIS_CONNECT_TIMEOUT_MS` | no | no | `2000` | Redis connect timeout (100-30000). | tuning |
 | `REDIS_COMMAND_TIMEOUT_MS` | no | no | `500` | Redis command timeout (50-10000). | tuning |
 
-With `aws-kms`, credentials come from the default AWS chain (task/instance role, IRSA, ...). The api only needs
-`kms:Encrypt` and `kms:Decrypt` on the key. `MASTER_KEY` stays required: it signs preview tokens and decrypts secrets
-written before the move to KMS until `pnpm run kek:rewrap` (source) or `node dist/cli/kek-rewrap.js` (runtime image) has re-encrypted them. On a host that is not on AWS, pass the
-standard `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` of a dedicated IAM user limited to that key (documented under
-[compose](#compose); they are read by the AWS SDK, not by the api's own configuration).
+The former `KEK_PROVIDER`, `AWS_KMS_KEY_ID`, `AWS_KMS_PREVIOUS_KEY_IDS`, `AWS_REGION` and `ALLOW_LOCAL_KEK` no longer exist; if still set, the api reports them as deprecated at boot and ignores them.
 
 ### Durable AI queue (hardening phase, in the api's code)
 
@@ -226,7 +214,6 @@ The queue is the Postgres table `ai_jobs`; a worker starts with the api process.
 | `SENTRY_ENVIRONMENT` | no | no | none | Environment tag (`production`, `staging`). | you |
 | `SENTRY_SAMPLE_RATE` | no | no | `1` | Fraction of errors sent (0-1). | tuning |
 | `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0` | Fraction of transactions traced (0-1). | tuning, mind the quota |
-| `METRICS_TOKEN` | if metrics are scraped | yes | none | Min 32 characters. Bearer token of `GET /metrics` (Prometheus); without it the endpoint answers 404. | `openssl rand -hex 32` |
 | `HEALTH_CHECK_TIMEOUT_MS` | no | no | `2000` | Timeout of each dependency check behind `GET /health/ready` (100-30000). | tuning |
 | `SHUTDOWN_TIMEOUT_MS` | no | no | `15000` | Grace period to drain on SIGTERM before exiting (1000-120000). Keep the orchestrator's kill timeout above it (Docker's default is 10 s: set `stop_grace_period` higher than this value). | tuning |
 
@@ -241,7 +228,6 @@ Caddy's body cap on `api.` does not apply to uploads; the bucket's own limits (s
 | `SUPABASE_URL` | if `supabase` | no | none | Project URL used for Storage (`https://<ref>.supabase.co`). | Supabase > Settings > API |
 | `SUPABASE_SERVICE_ROLE_KEY` | if `supabase` | **yes** | none | Min 20 chars. Server-side only, never in a browser or `NEXT_PUBLIC_*` variable: it bypasses Storage policies and, with the Data API enabled, RLS. | Supabase > Settings > API |
 | `STORAGE_BUCKET` | no | no | `ponteguai-public` | Bucket that holds uploads (lowercase letters, digits, `. _ -`). Created by `storage:setup` as **public**, with the size limit and the image MIME allowlist. | Supabase > Storage |
-| `STORAGE_PUBLIC_BASE_URL` | no | no | the provider's public URL | Where uploaded files are served from (a CDN in front of the bucket). The storefront's `IMAGE_OPTIMIZE_HOSTS` should list its hostname if you want `next/image` optimization. | your CDN |
 | `STORAGE_LOCAL_DIR` | no | no | `.uploads` | Directory for `STORAGE_PROVIDER=local` (development only). | n/a |
 | `UPLOAD_MAX_BYTES` | no | no | `5242880` (5 MB) | Upload size cap (10 KB - 25 MB); also written to the bucket's `file_size_limit` by `storage:setup`. | tuning |
 | `UPLOADS_PER_STORE_PER_MINUTE` | no | no | `30` | Upload tickets each store may request per minute (1-1000). | tuning |
@@ -337,7 +323,7 @@ small team, not requirements of the code; rotate immediately on any suspicion of
 
 | Secret | Held by | Blast radius if leaked | Suggested rotation | How to rotate |
 |---|---|---|---|---|
-| `MASTER_KEY` (+ `MASTER_KEY_ID`) | api | Decrypts every tenant's Pagar.me secret key while `KEK_PROVIDER=local` (needs the DB too); forges design preview tokens | yearly; with KMS it stops guarding new secrets but stays required | Local KEK: add the new KEK under a new `MASTER_KEY_ID`, run `node dist/cli/kek-rewrap.js` (`docker compose run --rm --no-deps api node dist/cli/kek-rewrap.js`), then retire the old one. Move to KMS: set `KEK_PROVIDER=aws-kms`, run the same re-wrap, keep `MASTER_KEY` |
+| `MASTER_KEY` (+ `MASTER_KEY_ID`) | api | Decrypts every tenant's Pagar.me secret key and webhook secret (needs the DB too); forges design preview tokens | no routine rotation: it is the only key, so changing it without a migration makes every stored secret unreadable | Not rotated by a procedure today (there is no second key to rewrap to). On suspected exposure: rotate the gateway keys and webhook secrets at their providers and have tenants save them again under the new key. Keep a backup of the current value apart from the database |
 | `DATABASE_URL` password (`platform_app`) | api | Full tenant data through the app role (RLS still applies per session) | 6 months | `alter role platform_app password ...`, update the secret, restart the api |
 | `DATABASE_MIGRATION_URL` (owner role) | migrate job, `audit-purge` job, CI only | Schema ownership; the only role that may delete audit entries (a trigger refuses everyone else, and the purge flag is switched on by the job itself) | 6 months; keep it out of the runtime environment (the `api` service does not receive it, only `migrate`, `audit-purge` and `tools`) | Same as above |
 | `CLERK_SECRET_KEY` | api (VPS), dashboard (Vercel) | Read/modify Clerk users | on staff change; yearly | Clerk > API keys > roll; update the VPS `.env` and the Vercel project, redeploy both |
@@ -352,7 +338,6 @@ small team, not requirements of the code; rotate immediately on any suspicion of
 | `LLM_API_KEY` | api | Spend on the model account (every prompt, including customers' messages, passes through the Vercel AI Gateway) | 6 months; set a **budget** on the key in the Vercel AI Gateway | Vercel dashboard > AI Gateway |
 | `EVOLUTION_API_KEY` | api, evolution | Control every WhatsApp instance | yearly | Change both sides together; instances keep their own webhook secrets |
 | E-mail provider credentials (`BREVO_SMTP_PASS`, `MAILJET_SECRET_KEY`, `RESEND_API_KEY`, `SENDPULSE_SMTP_PASS`, `SMTP_PASS`) | api | Send mail as the platform | yearly | Provider console; keep the failover order in mind while rotating |
-| `METRICS_TOKEN` | api, scraper | Read metrics | yearly | Change both sides |
 | `SUPABASE_SERVICE_ROLE_KEY` | api (and the `storage-*` jobs) | Full access to Storage, and with the Data API enabled **to every table, bypassing RLS** (the migrations revoke `anon`/`authenticated` but not `service_role`): disable the Data API in the project | yearly; on staff change | Supabase > Settings > API > roll; update the secret, restart the api |
 | `CARRIER_WEBHOOK_SECRETS` | api | Forge tracking events for the shipments of one carrier (they only move shipments forward and e-mail buyers) | yearly, when a carrier is integrated | Carrier console + env, restart the api |
 | Clerk `publicMetadata.role = "admin"` (a Clerk user attribute, not an env var) | Clerk instance | Anyone who can edit users in the Clerk Dashboard can create platform admins, who can suspend tenants and read cross-tenant audit data and edit the subscription plans: it is access control | review the Dashboard seats on every staff change, at least quarterly; list admins with a Clerk user search on the role | Remove the role in Clerk Dashboard > Users > Public metadata; access ends within 30 s (cache); see the admin access runbook in `operations.md` |

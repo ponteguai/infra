@@ -1,6 +1,6 @@
 # Architecture
 
-Based on the READMEs and source of the four product repositories. The **hardening phase** (AWS KMS key wrapping, Redis
+Based on the READMEs and source of the four product repositories. The **hardening phase** (Redis
 shared rate limits, a Postgres AI job queue, health/readiness, metrics, Sentry, structured logging) is now in the api's code
 and is described as such; it has not been exercised here against live services. Uploads and the admin OpenAPI
 (product-gaps phase) are in the api's `env.ts` but not yet in its `.env.example` or README, so they are only listed in the
@@ -32,7 +32,6 @@ flowchart LR
   vercel["Vercel<br/>(frontends hosting, domains API,<br/>certificates for tenant domains)"]
   cf["Cloudflare<br/>(authoritative DNS, DNS only,<br/>inbound e-mail routing)"]
   supa["Supabase / Postgres"]
-  kms["AWS KMS<br/>(key wrapping, optional)"]
   owner --> core
   buyer --> core
   wa --> evo --> core
@@ -47,7 +46,6 @@ flowchart LR
   core --> vercel
   core --> cf
   core --> supa
-  core --> kms
 ```
 
 Ponteguai never holds funds: buyers pay the **tenant's own Pagar.me account**. The platform earns a Stripe subscription
@@ -142,7 +140,7 @@ sequenceDiagram
   B->>API: POST /v1/public/stores/:slug/checkout (Idempotency-Key, CORS)
   API->>DB: tx scope = tenant: server-side prices, customer, order pending_payment (is_test = the credentials' mode, see ADR 32)
   API->>DB: read payment_credentials (ciphertext)
-  Note over API: vault.decrypt(secret, AAD = tenantId:purpose)<br/>KEK = MASTER_KEY (local) or AWS KMS
+  Note over API: vault.decrypt(secret, AAD = tenantId:purpose)<br/>KEK = MASTER_KEY
   API->>PG: POST /core/v5/paymentlinks (Basic sk_...)
   PG-->>API: link id + url
   API-->>B: order token (shown once, stored hashed) + checkoutUrl
@@ -475,16 +473,15 @@ flowchart LR
   the value with AES-256-GCM; a **KEK** wraps the data key. Format `v1.<kekId>.<wrappedDataKey>.<iv|tag|ciphertext>`.
 - **AAD** `"<tenantId>:<purpose>"` is bound to both layers, so a ciphertext copied to another tenant or field fails to
   decrypt.
-- `KeyEncryptionKey` is a port with two adapters selected by `KEK_PROVIDER`: `local` (`LocalKeyEncryptionKey` reads
-  `MASTER_KEY`, 32 bytes base64, named by `MASTER_KEY_ID`) and `aws-kms` (`AWS_KMS_KEY_ID`, `AWS_REGION`; the tenant and
-  purpose travel as the KMS encryption context). Several KEKs can coexist (`AWS_KMS_PREVIOUS_KEY_IDS` keeps former keys
-  decrypting), and `kek:rewrap` (`node dist/cli/kek-rewrap.js` in the runtime image) re-encrypts stored secrets after a change. In production the api refuses to boot on
-  `local` unless `ALLOW_LOCAL_KEK=true`. With KMS the host never holds the key and every unwrap is an auditable KMS
-  call, so **KMS unavailability stops reads of payment credentials** (playbook in [operations](operations.md)).
-  The KMS adapter was present in the api's code when this was written; it has not been exercised here against a live KMS.
-- `MASTER_KEY` stays required with KMS: it signs design preview tokens (HMAC, 30 minutes, bound to a store) and decrypts
-  secrets written before the move until they are re-wrapped.
-- Never stored in clear: Pagar.me webhook passwords, Evolution per-channel secrets and order tokens are stored as
+- `KeyEncryptionKey` is a port; its only adapter is `LocalKeyEncryptionKey`, which reads `MASTER_KEY` (32 bytes base64,
+  named by `MASTER_KEY_ID`). `MASTER_KEY` is required in every environment, production included. A KMS-backed key provider
+  is not implemented; the port allows adding one later (`kek:rewrap`, `node dist/cli/kek-rewrap.js` in the runtime image,
+  is kept for that case).
+- **The key lives in the api's process environment**, so anyone who can read both that environment and the database can
+  decrypt every tenant's secrets. Protect the VPS and `compose/.env`, and keep a backup of `MASTER_KEY` apart from the
+  database backups: losing it loses every stored gateway key and webhook secret, and changing it without a migration makes
+  the existing secrets unreadable.
+- `MASTER_KEY` also signs design preview tokens (HMAC, 30 minutes, bound to a store).- Never stored in clear: Pagar.me webhook passwords, Evolution per-channel secrets and order tokens are stored as
   **hashes**. The Pagar.me secret key is write-only in the dashboard.
 - In transit: Visitor to Vercel (certificates issued by Vercel), visitor to Caddy on `api.`/`mcp.` (Let's Encrypt certificates; with the optional Cloudflare proxy: visitor to Cloudflare, Cloudflare to Caddy with an Origin CA certificate, SSL mode Full strict), Caddy to the api inside the Docker network; Supabase requires TLS to Postgres.
 
@@ -508,7 +505,7 @@ flowchart LR
   end
   subgraph data["Data"]
     pg[("Postgres: RLS, platform_app<br/>audit_logs append-only")]
-    kms["KEK: MASTER_KEY or AWS KMS"]
+    kek["Key: MASTER_KEY<br/>(api environment)"]
     st[("Supabase Storage<br/>public image bucket")]
   end
   subgraph staff["Platform staff (allowlist)"]
@@ -521,7 +518,7 @@ flowchart LR
   aic -->|"/mcp, OAuth bearer"| tls
   tls --> svc
   svc --> pg
-  svc --> kms
+  svc --> kek
   svc -->|"service-role key, signed upload URLs"| st
   br -->|"signed PUT, direct to Supabase"| st
   adm --> tls
@@ -571,7 +568,7 @@ flowchart LR
 | 2 | **Fee as a second line on the Stripe renewal invoice** | One charge per cycle, no second billing system | Depends on the webhook answering before Stripe finalizes the invoice; late cases roll to the next renewal; a settlement invoice at cancellation; BRL only |
 | 3 | **PostgreSQL RLS** for multi-tenancy, application role without BYPASSRLS | Isolation enforced by the database, fail-closed | Every use case needs a scope; cross-tenant flows need explicit policies; connection poolers must preserve transactions (see the Supabase notes in [deploy](deploy.md)) |
 | 4 | **Drizzle ORM** over Prisma | Thin SQL layer, plain SQL migrations, works with `pg` and Supabase pooling | Hand-written migrations (forward-only, applied by a small runner with an advisory lock) |
-| 5 | **Hexagonal architecture** per module (domain, application with ports, infrastructure adapters) | External services (Pagar.me, Stripe, Evolution, Vercel, SMTP, LLM, KMS) are swappable and testable against fakes | More files; adapters were verified against fakes, not live accounts ([sandbox-validation](sandbox-validation.md)) |
+| 5 | **Hexagonal architecture** per module (domain, application with ports, infrastructure adapters) | External services (Pagar.me, Stripe, Evolution, Vercel, SMTP, LLM, SMTP) are swappable and testable against fakes | More files; adapters were verified against fakes, not live accounts ([sandbox-validation](sandbox-validation.md)) |
 | 6 | **Separate Next.js dashboard and storefront**, NestJS API | Different audiences, caching, security headers and scaling; the storefront serves many hosts | Two deployables plus the API; buyer calls go browser to API (CORS + per-IP limits) |
 | 7 | **Separate public MCP server** with no DB and no credentials, read-only (`ponteguai-mcp`) | Small blast radius; can be hosted and scaled independently; AI tools that **build storefronts** only get the public contract | Cannot act for a user: managing a company is the separate authenticated server (ADR 23); needs `STOREFRONT_API_URL` to be the public API URL |
 | 8 | **Structured, validated store themes** instead of AI-generated HTML/CSS | A model can never inject markup or scripts into a shared storefront | Limited to the token/preset vocabulary |
@@ -582,7 +579,7 @@ flowchart LR
 | 13 | **Forward-only migrations** | Simple, predictable | Rollback means roll forward; use expand/contract ([deploy](deploy.md)) |
 | 14 | **Multi-provider SMTP failover** (Brevo, Mailjet, Resend, SendPulse, generic) | An outage of one provider costs one timeout | Every provider must authorize `EMAIL_FROM` (SPF/DKIM) |
 | 15 | **Separate repositories, no monorepo; this repo holds infra and platform docs** | Independent release cadence | Cross-repo contracts (env vars, ports, health paths) must be kept in sync: `scripts/check-env.ps1` |
-| 16 | **AWS KMS as the production KEK** (hardening) | Key material leaves the host; auditable unwraps; rotation by re-wrapping | A KMS outage blocks payment-credential reads; extra IAM setup, especially off AWS |
+| 16 | ~~**AWS KMS as the production KEK**~~ **Dropped** (numbering kept) | Was: key material off the host, auditable unwraps. Not used: the owner does not use AWS | Removed: `MASTER_KEY` (in the api's environment) is the only key-encryption key, required in production; whoever reads that environment and the database can decrypt tenants' secrets, so the VPS and the `.env` are the protection and `MASTER_KEY` needs its own backup. The `KeyEncryptionKey` port stays, so a KMS-backed provider could be added later |
 | 17 | **Refunds go through the gateway with the tenant's key; manual path for boleto and off-gateway orders** | The platform still never holds funds; the refund is bookkept in one transaction with the order and payment | Pix/other methods can stay `pending` until the webhook; the order is locked but the gateway call is not; a refund stuck `pending` is resolved by a platform admin (`/v1/admin/refunds/:id/resolve`, audited, no gateway check); boleto needs the buyer's bank data so it is manual |
 | 18 | **No impersonation for platform admins** | A back-office that can act as a tenant is the biggest insider risk; staff need aggregates, suspension and queue repair, not tenants' customers or orders | Support cannot "see what the tenant sees": it relies on tenant-side screenshots, audited tenant reads and the doctor/audit tools |
 | 19 | **Admin UI lives inside the dashboard under `/admin`** (planned), api-enforced allowlist | One deployable and one Clerk integration; no second app to secure | The dashboard image contains admin screens (the api, not the UI, enforces access); revoking staff means changing `PLATFORM_ADMIN_USER_IDS` and restarting the api |
@@ -596,9 +593,9 @@ flowchart LR
 | 27 | **Untrusted-text labelling and data-not-instructions** for tools that return buyer-written text | Prompt injection through customer names, notes, addresses and WhatsApp order requests is the realistic attack: the output carries `untrusted: true` and a notice, control characters are stripped, strings are capped, tool descriptions and server instructions tell the model to treat it as data, destructive tools carry `destructiveHint` so clients confirm | A label does not guarantee a model obeys it: the safety net is ADR 26 and the audit trail, not the label; the effect on each client/model is a validation item ([sandbox 12](sandbox-validation.md#12-ai-access-authenticated-mcp-oauth-through-clerk)) |
 | 28 | **No platform subdomains for stores: path mode (`<PLATFORM_DOMAIN>/<slug>`) plus tenants' custom domains only** | Removes the wildcard DNS record and the wildcard/on-demand certificate for the platform domain, so nothing outside the explicit hostnames can be reached or certified; no store shares a registrable domain (and therefore cookie scope) with the dashboard or with other stores; host resolution has two cases instead of three; reserved slugs only protect path routes | A store's URL is `ponteguai.com.br/<slug>`; SEO and brand of a store without a custom domain live in a path of one shared domain (ranking and reputation are pooled, no per-store brand in the address bar): tenants who care about either use a custom domain, which then needs DNS records (shown in the dashboard), a verification step and a certificate per domain (issued by Vercel since ADR 30). Existing `<slug>.<PLATFORM_DOMAIN>` links stop working: the api answers "not found" for them and no certificate or DNS record exists for them |
 | 29 | **Frontends on Vercel, API on a VPS** ([details](#adr-29-frontends-on-vercel-api-on-a-vps)) | The frontends are stateless Next apps that benefit from a managed CDN, previews and instant rollback, and the storefront must serve thousands of tenant hostnames with certificates; the api needs long-lived processes (AI worker, webhooks, SSE-capable MCP), a São Paulo location next to Postgres and a fixed address for the DNS records | Two operations models (Vercel and Compose); cross-vendor latency on every server-side call; Vercel cost grows with traffic; frontends and api deploy independently, so contracts must stay backward compatible (expand/contract) |
-| 30 | **Custom domains via Vercel**, replacing Cloudflare for SaaS and Caddy on-demand TLS ([details](#adr-30-custom-domains-via-vercel-replaces-cloudflare-for-saas-and-caddy-on-demand-tls)) | Vercel for Platforms already terminates TLS for the storefront: attaching a hostname to the project through its API gives certificates, renewal and global routing without running that infrastructure | Vendor lock-in, plan requirement (Pro), API rate limits, a 4.5 MB request-body limit on Vercel functions and a one-time reset of every existing custom domain (migration 0023) |
+| 30 | **Custom domains via Vercel**, replacing Cloudflare for SaaS and Caddy on-demand TLS ([details](#adr-30-custom-domains-via-vercel-replaces-cloudflare-for-saas-and-caddy-on-demand-tls)) | Vercel for Platforms already terminates TLS for the storefront: attaching a hostname to the project through its API gives certificates, renewal and global routing without running that infrastructure | Vendor lock-in, plan requirement (Pro), API rate limits, a 4.5 MB request-body limit on Vercel functions and a one-time reset of every existing custom domain |
 | 31 | **API edge: DNS-only + Let's Encrypt first; Cloudflare proxy optional later** ([details](#adr-31-api-edge-dns-only--lets-encrypt-first-cloudflare-proxy-optional-later)) | The simplest start: `api.` and `mcp.` are grey-cloud `A` records to the VPS, Caddy issues and renews public certificates by itself, the client address is the TCP peer so per-IP limits see the real client with no trusted-proxy machinery | The origin IP is public; no free WAF or DDoS absorption in front; certificates depend on Let's Encrypt and its rate limits; turning the proxy on later is a documented switch with its own constraints (125 s timeout, WAF vs webhooks) |
-| 32 | **Test mode is derived from the key and snapshotted on the order** ([details](#adr-32-test-mode-is-derived-from-the-key-and-snapshotted-on-the-order)) | Tenants only use production, so they need a safe rehearsal inside it; the key's own prefix says which Pagar.me host it routes to, so there is nothing else to configure or forget | A heuristic; history is never rewritten; manual orders are operator-asserted live; the fee base, revenue and GMV exclude test orders; one backfill after migration 0024 |
+| 32 | **Test mode is derived from the key and snapshotted on the order** ([details](#adr-32-test-mode-is-derived-from-the-key-and-snapshotted-on-the-order)) | Tenants only use production, so they need a safe rehearsal inside it; the key's own prefix says which Pagar.me host it routes to, so there is nothing else to configure or forget | A heuristic; history is never rewritten; manual orders are operator-asserted live; the fee base, revenue and GMV exclude test orders |
 
 ### ADR 32: Test mode is derived from the key and snapshotted on the order
 
@@ -612,7 +609,7 @@ flowchart LR
   - *History is not rewritten:* switching keys leaves old orders as they were; a refund follows its order; the public profile is cached up to 60 s, so a key switch shows on the storefront within a minute.
   - *Operator-asserted manual orders:* an order created by staff is live whatever the store's mode, so a test order cannot be "promoted" and a manual order cannot be hidden as a test. They count in the fee base (they are self-reported) and are audited.
   - *Fee base:* test orders never enter it; a period with only test orders is waived like any zero-revenue period.
-  - *Migration:* `0024` cannot decrypt, so existing credentials start `live`; the operator runs `credentials:backfill-mode` once ([deploy](deploy.md#upgrade-store-test-mode-migration-0024)). Until then a sandbox key reads as live, and orders placed meanwhile stay live.
+  - *Backfill:* the mode is set from the key whenever it is saved, so nothing is needed on a first deploy; `credentials:backfill-mode` exists to repair a credential restored without a mode. Until then a sandbox key reads as live, and orders placed meanwhile stay live.
 
 ### ADR 31: API edge: DNS-only + Let's Encrypt first, Cloudflare proxy optional later
 
@@ -659,5 +656,4 @@ flowchart LR
   - *Cost:* Pro plan required (Hobby caps a project at 50 custom domains and is for non-commercial use; *verify*), per-seat price plus usage. Vercel limits domain additions to ~100/hour, verifications to ~50/hour and removals to ~100/hour per team: bulk onboarding must be spread out.
   - *4.5 MB:* Vercel functions accept at most 4.5 MB of request body; anything that posts larger bodies through a Vercel function fails with `413`. Product and logo uploads go straight to Supabase, the AI design studio's images are downscaled in the dashboard before they are posted.
   - *Tenant DNS:* tenants must publish the records the dashboard shows (a subdomain CNAME, or an apex A record, and sometimes a TXT) and can take minutes to hours to become active. A name held by another Vercel account needs the TXT ownership challenge.
-  - *Migration 0023 reset:* every custom domain that existed under the former providers goes back to `pending` (it is not attached to the Vercel project yet and the CNAME target changed), so **those stores stop resolving on their domain until the tenant updates DNS and presses Verify**. It must be announced before deploying ([operations 5.19](operations.md#519-announcing-the-domain-reset-migration-0023)).
   - *Security:* the Vercel token can attach hostnames to the storefront project: team-scoped token, expiry, rotation, never logged ([trust boundaries](#6-trust-boundaries-and-data-classification)).

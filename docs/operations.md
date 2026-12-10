@@ -1,7 +1,7 @@
 # Operations
 
 How to watch Ponteguai in production and what to do when it breaks. The api's **hardening phase** (liveness/readiness,
-Prometheus metrics, Sentry, structured JSON logs, Redis limits, durable AI queue, KMS) is in its code and is described as it
+Prometheus metrics, Sentry, structured JSON logs, Redis limits, durable AI queue) is in its code and is described as it
 is; none of it has been exercised here against live services, so confirm each item in staging. Thresholds are starting
 points to tune after a month of real traffic, not measured values.
 
@@ -28,13 +28,9 @@ keep Docker's `stop_grace_period` above it.
 
 ### Metrics
 
-`GET /metrics` (Prometheus text format) needs `Authorization: Bearer <METRICS_TOKEN>` (min 32 characters) and answers 404
-without the variable. Caddy returns 404 for `/metrics` on the public host, so the scraper must reach the api on the
-internal network (`http://api:3001/metrics`, for example from a Prometheus container on the compose network). Series seen in the
-code: `ponteguai_http_request_duration_seconds`, `ponteguai_provider_calls_total` and
-`ponteguai_provider_call_duration_seconds` (calls to Pagar.me, Stripe, Evolution, LLM, ... by outcome),
-`ponteguai_ai_job_attempts_total` and `ponteguai_ai_job_duration_seconds`; list the full set from a scrape before building
-dashboards. Complement with Caddy access logs and the provider consoles below.
+The api collects Prometheus metrics in memory but does **not** expose them: there is no `/metrics` endpoint and no token (the
+public Caddy host also keeps answering 404 for that path). Watch the api through the health probes, Sentry, the logs and the
+provider consoles below; exposing metrics again would be a code change.
 
 ### Errors
 
@@ -86,7 +82,7 @@ Suggested alerts:
 | DB pool waiting | pool wait > 1 s p95 for 5 min, or `too many clients` errors | Page | [5.4](#54-database-connections-exhausted) |
 | AI queue age | oldest `queued` job older than 5 min past its `run_after`, or any `dead` job | Ticket; page if > 30 min | [5.2](#52-ai-queue-backed-up-or-dead-jobs) |
 | LLM errors | provider 4xx/5xx > 20% over 15 min | Ticket | Provider status, quota, key |
-| KMS errors | any unwrap failure for 5 min (CloudTrail/CloudWatch on the key, plus api error logs) | Page | [5.5](#55-kms-unavailable) |
+| Decryption failures | any failure to decrypt a stored secret for 5 min (api error logs) | Page | [5.5](#55-master_key-missing-wrong-or-lost) |
 | Certificate | expiry < 14 days for `api.`/`mcp.` (Let's Encrypt renews at about 30 days left, so this means renewal is failing; with the proxy on, the Origin CA certificate: nobody warns you), or a tenant domain stuck `pending`/`failed` for days | Ticket | [5.20](#520-certificate-not-issued-or-renewal-failing), [5.3](#53-custom-domain-stuck-pending-or-failed) |
 | Vercel API | `429`/`502` from domain calls, or the doctor's `vercel (custom domains)` check failing | Ticket; page if tenants cannot add domains for hours | [5.14](#514-vercel-api-errors-429-expired-or-rejected-token) |
 | Rate-limit storm | many `429`s on `/v1/public/*` from a few client IPs (Vercel's) | Page if buyers are blocked | [5.17](#517-rate-limit-429-storms-from-shared-ips) |
@@ -117,7 +113,7 @@ Suggested alerts:
 ## 4. Backups
 
 Policy and restore procedure: [deploy.md](deploy.md#backup-and-restore). Operationally: confirm every night that the dump
-job succeeded and its size is plausible, test a restore monthly, keep the KEK backup separate, and review who can access
+job succeeded and its size is plausible, test a restore monthly, keep the `MASTER_KEY` backup separate, and review who can access
 the backups. A backup that was never restored is not a backup.
 
 ## 5. Incident playbooks
@@ -177,6 +173,9 @@ to inspect and lost pending turns on restart.)
    affected conversations. Check that no customer receives duplicate replies (inbound messages are deduplicated by provider id).
 7. If an agent loops or costs spike: disable the agent from the dashboard (tenant), lower or exhaust the key's **budget** in the Vercel AI Gateway, or remove `LLM_API_KEY` (all tenants:
    conversations are stored but not answered).
+8. A tenant says the agent stopped answering and conversations land in "human" with the reason *limite mensal de respostas automáticas do plano*: its plan's `aiRepliesPerMonth` is used up
+   (calendar month in Brazil). `GET /v1/admin/tenants/:id` shows `usage.aiReplies` against the limit; fix it by moving the tenant to a plan with more replies or raising the plan's limit (`PATCH /v1/admin/billing/plans/<id>`)
+   (it applies at once). Nothing is queued: staff must put the conversations back to `ai` afterwards. The design studio answers `402 plan_limit_reached` the same way for `designRunsPerMonth`.
 
 ### 5.3 Custom domain stuck pending or failed
 
@@ -210,25 +209,24 @@ Symptoms: `too many clients`/`remaining connection slots`, `timeout exceeded whe
 6. Afterwards: find the slow query (Supabase Query Performance), add an index through an expand migration
    ([deploy.md](deploy.md#rollback-and-migrations)).
 
-### 5.5 KMS unavailable
+### 5.5 `MASTER_KEY` missing, wrong or lost
 
-*Applies when `KEK_PROVIDER=aws-kms`* (hardening phase); with the local `MASTER_KEY` KEK there is no external dependency.
-Impact: every operation that unwraps a data key fails: creating payment links, reading stored gateway credentials,
+`MASTER_KEY` (with `MASTER_KEY_ID`) is the only key that unwraps the data keys of the stored gateway secrets; it lives in the api's environment
+(`compose/.env`). The api does not start without it. A changed or restored-from-the-wrong-place value makes every stored secret unreadable.
+Impact: every operation that decrypts a secret fails: creating payment links, reading stored gateway credentials,
 Pagar.me webhook confirmation (the order is re-read with the tenant's key). Checkout still creates orders (`paymentIssue =
 gateway_error`) and buyers can use the tracking page; Stripe billing, WhatsApp and catalog are unaffected.
-1. Distinguish: AWS status/region incident, IAM role/credentials expired or removed, key disabled/scheduled for deletion,
-   key policy changed, network egress blocked. Check the exact error in the api logs.
-2. IAM/credentials: restore the role/permission (`kms:Decrypt`, `kms:Encrypt`/`GenerateDataKey` as the adapter needs).
-   **Key disabled or pending deletion: re-enable/cancel deletion immediately** (deleted key = all stored gateway secrets
-   unrecoverable; tenants would have to re-enter their keys).
-3. Regional outage: wait and communicate; Pagar.me webhooks will be retried by the provider; do not mark orders paid manually
-   without verifying in Pagar.me.
-4. Emergency fallback to the local KEK is only possible if the ciphertexts were wrapped by a KEK you still hold: do not
-   improvise; prefer waiting.
-5. After recovery: replay failed Pagar.me events; check that no tenant sees `Pagar.me rejected the stored credentials` that
+1. Confirm it is a decryption problem: the api logs show decryption failures (not a Pagar.me rejection). Check whether `MASTER_KEY` or
+   `MASTER_KEY_ID` in `compose/.env` changed recently (a bad edit, a restore, a new host).
+2. Put back the original `MASTER_KEY` and `MASTER_KEY_ID` from the separate backup and restart the api (`docker compose up -d api`).
+   Verify that every credential reads again: `docker compose run --rm --no-deps api node dist/cli/credentials-backfill-mode.js --dry-run` exits `1` when one cannot be decrypted.
+3. After recovery: replay failed Pagar.me events; check that no tenant sees `Pagar.me rejected the stored credentials` that
    is really a decryption error.
-6. Prevention: key deletion window of 30 days, alerts on `DisableKey`/`ScheduleKeyDeletion` (CloudTrail), a second region key or
-   backup of `MASTER_KEY` as the documented break-glass.
+4. **No backup of the original value: the stored gateway keys and webhook secrets cannot be recovered.** Set a new `MASTER_KEY`, restart,
+   and have every tenant save its Pagar.me key again in the dashboard (saving generates a new webhook password: update the Pagar.me webhook as in
+   [5.24](#524-a-tenant-says-revenue-is-lower-than-expected)); rotate the keys at the provider if exposure is suspected. Do not mark orders paid manually
+   without verifying in Pagar.me.
+5. Prevention: keep a copy of `MASTER_KEY`/`MASTER_KEY_ID` apart from the database backups and from the VPS ([deploy](deploy.md#backup-and-restore)); restrict who can read `compose/.env`.
 
 ### 5.6 Refund stuck pending or out of sync with Pagar.me
 
@@ -514,12 +512,12 @@ The token is a shared secret: whoever holds it chooses the IP the api counts. Ro
 3. Verify: a request through the storefront no longer produces `429`s from shared addresses; the api logs show different client IPs for different buyers.
 4. Update the secrets inventory / password manager and delete the old value everywhere (Vercel's variable history, shell history, chat).
 
-### 5.19 Announcing the domain reset (migration 0023)
+### 5.19 Announcing a custom-domain reset
 
-Migration `0023_vercel_domains.sql` moves every custom domain that existed under the former providers (manual CNAME check, Cloudflare for SaaS) back to **`pending`** with a reason: the hostnames are not attached to the Vercel project yet and the CNAME target is new, so **their stores stop resolving on the custom domain from the moment the migration runs, until the tenant updates DNS and presses verify**. The store keeps working at `https://<domain>/<slug>`.
+**Not needed for a first deploy: no custom domain exists yet.** This is the plan for the day a change forces existing custom domains back to **`pending`** (for example moving them to another hosting provider, as happened during development when they moved to Vercel): the hostnames are not attached to the new provider yet and the CNAME target is new, so **their stores stop resolving on the custom domain from the moment the change runs, until the tenant updates DNS and presses verify**. The store keeps working at `https://<domain>/<slug>`.
 
-Before deploying:
-1. List the affected tenants (platform admin domains list, or `select tenant_id, store_id, hostname from store_domains where status = 'active'` as the owner role before the migration; keep the result).
+Before deploying such a change:
+1. List the affected tenants (platform admin domains list, or `select tenant_id, store_id, hostname from store_domains where status = 'active'` as the owner role before the change; keep the result).
 2. Send the announcement a few days ahead and again on the day (template below), by e-mail through the platform's own providers or the tenant's contact; mention the support channel you actually have.
 3. Lower the TTL of the tenant's records if they ask how: the sooner the old record expires from caches, the sooner the new one is seen. They need not delete the old `cdn.` CNAME first, but must **replace** it (a name cannot hold both the old and new CNAME).
 4. Right after the deploy, add Vercel's quota to your mental budget: every tenant that presses verify consumes one of the **50 verifications per hour** of the team (Vercel's limits page): expect a queue if you have many domains, and answer `429`s with patience ([5.14](#514-vercel-api-errors-429-expired-or-rejected-token)).
@@ -585,7 +583,7 @@ Typical cause: the store is in **test mode**, or its orders were placed in test 
 
 1. `GET /v1/admin/tenants/<id>` ([5.23](#523-orders-counted-and-not-counted-in-the-fee-base)): is the store `paymentsMode: test`? Then every order placed through the storefront (and the WhatsApp agent) is a test order, with no real payment and no revenue; the tenant must save the production key (any key that does not start with `sk_test_`) in the dashboard **Pagamentos** tab and update the Pagar.me webhook (saving generates a new webhook password).
 2. The store is `live` now but the missing orders are older: orders placed while it was in test mode keep `isTest` forever and never count. The tenant sees them with the **Teste** badge and the filter *só de teste*. There is no supported way to reclassify them; do not edit `orders.is_test` by hand as a routine (the flag is a snapshot that the fee, revenue and GMV rely on). A rehearsal that must not count but was placed live (the key was already switched) is refunded and cancelled by the tenant instead.
-3. The opposite surprise after the upgrade: a store that **should** be in test mode reads `live`. Credentials saved before migration 0024 start as `live` until the one-off backfill ran ([deploy: Upgrade: store test mode](deploy.md#upgrade-store-test-mode-migration-0024)); run it (dry run first). Or the key is not `sk_test_`-shaped: other letter cases and unknown prefixes are live by design.
+3. The opposite surprise: a store that **should** be in test mode reads `live`. A credential's mode is set from the key when it is saved; one saved with a key that is not `sk_test_`-shaped (other letter cases and unknown prefixes are live by design) reads `live`. If a credential was ever written without a mode (restored data), `docker compose run --rm --no-deps api node dist/cli/credentials-backfill-mode.js --dry-run` reports it and the real run fixes it.
 4. Other usual reasons, independent of test mode: cancelled orders and fully refunded ones do not count and partial refunds are subtracted (revenue is net of refunds); only paid orders count and by the **payment date** (`paid_at`), not the creation date; the figures of the dashboard follow the same rules (live only); orders still in `pending_payment` have no revenue yet (check the Pagar.me webhook: [5.1](#51-payment-webhooks-failing)).
 5. Tell the tenant what was decided and where to look (**Início** shows how many test orders are left out; **Pedidos** filters by test).
 
@@ -617,12 +615,13 @@ A tenant saved the production key and the storefront still shows the test-mode b
 | WhatsApp number, display name, message text | Buyers/contacts | `conversations`, `messages`; Evolution's own database | Support and sales through agents | Evolution (self-hosted), WhatsApp/Meta, the LLM provider (message text is sent to the model), Supabase |
 | Payment data | Buyers | **Not stored** by Ponteguai: card/Pix data stays at Pagar.me; the platform stores order totals, status and provider ids | | Pagar.me |
 | Tenant billing identity | Tenant owners | Stripe customer, `subscriptions` | Subscription billing | Stripe |
-| Pagar.me secret keys | Tenants | `payment_credentials`, encrypted | Create payment links | Supabase, AWS KMS (when `KEK_PROVIDER=aws-kms`) |
+| Pagar.me secret keys | Tenants | `payment_credentials`, encrypted | Create payment links | Supabase |
 | IP addresses, request metadata | Everyone | Caddy/api logs, rate-limit memory; Vercel logs (and Cloudflare's, only with the proxy on) | Security, abuse control | VPS host, log store, Sentry (optional), Vercel (and Cloudflare with the proxy) |
 | Audit trail: actor label (name or masked e-mail), IP, user agent, request id, field-level before/after of allowlisted fields (`redactedFields` names only) | Tenant staff, platform staff, and whoever the changed fields describe | `audit_logs` (append-only) | Security, accountability, disputes | Supabase |
 | Refund records (amount, reason, note) | Buyers (indirectly) | `refunds`, `orders.refunded_cents` | Refund bookkeeping | Supabase, Pagar.me |
 | Shipment timeline (status, description, location) and carrier tracking codes | Buyers | `shipment_events`, `shipments` | Delivery tracking | Supabase, carriers (if integrated) |
 | Notification ledger (which e-mail was sent once) | Buyers | `notification_ledger` | Avoid duplicate e-mails | Supabase |
+| AI design runs (tenant, store, time; no content) | Tenant staff | `design_runs` | Count the plan's monthly design allowance | Supabase |
 | Product and logo images | Tenants (may include people) | Storage bucket (public) | Catalog | Supabase Storage |
 | Whatever a signed-in user's role can read through the AI tools (buyers' names, phones, e-mails, addresses, order notes, off-catalog requests), only for companies that enabled AI access | Buyers | Returned in tool results to the user's **own AI client**; not stored by Ponteguai (logs record tool, company, user, client id and outcome only) | The tenant's staff manage the shop with an AI assistant of their choice | **The AI vendor the user chose** (not contracted by Ponteguai; see [5.13](#513-ai-access-mcp-clients-cannot-connect-or-misbehave)) |
 
@@ -631,7 +630,7 @@ A tenant saved the production key and the storefront still shows the test-mode b
 Supabase (database, storage), Clerk (authentication), Stripe (billing), Pagar.me (tenant payments; contracted by the tenant),
 the VPS/cloud host, **Vercel** (frontends, tenant domains and their certificates; sees every storefront, dashboard and docs request and the visitor addresses), **Cloudflare** (authoritative DNS and inbound e-mail routing; only if you turn the optional proxy on, also the proxy in front of the api and the public MCP, which then sees their traffic in clear text at its edge), the LLM path (**Vercel AI Gateway**, which routes every prompt, including customers' messages, to the model provider you pick, such as OpenAI or Google),
 e-mail providers (Brevo, Mailjet, Resend, SendPulse, any generic SMTP), Evolution API (self-hosted) and Meta/WhatsApp,
-Sentry (optional) and AWS KMS (optional), the object storage that holds backups, the container registry. Keep this list in the
+Sentry (optional), the object storage that holds backups, the container registry. Keep this list in the
 privacy policy and DPA and update it when a provider is added. **AI access (authenticated MCP) adds a recipient that is not on
 this list on purpose**: the AI vendor behind the client each user connects (Claude, Cursor, VS Code with its model, ...) is chosen
 by the user and governed by the user's own terms with that vendor; Ponteguai only sends it what a tool returns to that user.

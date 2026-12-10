@@ -63,9 +63,8 @@ application (free) for the sign-in screens.
 # 2. Configure
 cd compose
 Copy-Item .env.example .env
-#   MASTER_KEY ............................ generate (commands are in .env.example / docs/env-matrix.md)
+#   MASTER_KEY ............................ generate (commands are in .env.example / docs/env-matrix.md), back it up apart from the database
 #   CLERK_SECRET_KEY, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ... from your Clerk dev instance
-#   the api's KEK settings for local use ... see "Key management" in .env.example
 
 # 3. Start (builds the images; first build takes a few minutes). The example enables COMPOSE_PROFILES=localdb,selfhost-frontends:
 #    a local Postgres and the dashboard + storefront containers (in production those two are on Vercel)
@@ -106,11 +105,11 @@ Not running Docker? Each repository also runs natively (`pnpm install`, then `pn
 | Document | For |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Context and container diagrams, request flows, RLS and encryption, trust boundaries, ADRs (29-31: frontends on Vercel, domains via Vercel, API edge DNS-only first; 32: store test mode derived from the key) |
-| [docs/deploy.md](docs/deploy.md) | Production runbook: Supabase, Cloudflare DNS, the VPS (Compose, Caddy, Let's Encrypt), the optional Cloudflare-proxy switch and its rollback, Vercel (three projects, the API token, the trust token), Clerk, Stripe, e-mail, the migration 0024 upgrade (test-mode backfill), checklist, rollback, backups, fallback, scaling, costs |
+| [docs/deploy.md](docs/deploy.md) | Production runbook: Supabase, Cloudflare DNS, the VPS (Compose, Caddy, Let's Encrypt), the optional Cloudflare-proxy switch and its rollback, Vercel (three projects, the API token, the trust token), Clerk, Stripe, e-mail, the launch plans, checklist, rollback, backups, fallback, scaling, costs |
 | [docs/env-matrix.md](docs/env-matrix.md) | Every environment variable of every service (Vercel project vs VPS), secrets inventory and rotation |
 | [docs/domain-plan.md](docs/domain-plan.md) | Hostnames (what runs where), DNS records and environment values for `ponteguai.com.br`; environments (tenants only use production, staging is the operator's) |
 | [docs/sandbox-validation.md](docs/sandbox-validation.md) | Ordered checklist to validate with real Clerk (including the AI-access OAuth flow), Pagar.me (refunds, store test mode), Stripe (test clocks), Evolution, Vercel domains, e-mail, Vercel AI Gateway (and Gemini) and Supabase accounts |
-| [docs/operations.md](docs/operations.md) | Monitoring, SLOs, alerts, incident playbooks (domains, Vercel API, rate-limit storms, the 0023 announcement, test-mode orders and the fee base), on-call, LGPD notes |
+| [docs/operations.md](docs/operations.md) | Monitoring, SLOs, alerts, incident playbooks (domains, Vercel API, rate-limit storms, test-mode orders and the fee base), on-call, LGPD notes |
 | [docs/release-process.md](docs/release-process.md) | Versioning, changelog, branches, promotion, tagging |
 | [caddy/README.md](caddy/README.md) | The edge: fixed hostnames, Let's Encrypt, the real client IP and the forged-header handling, the optional Cloudflare-proxy variant (ranges, Origin CA certificates) |
 
@@ -129,7 +128,7 @@ scripts/        bootstrap.ps1 / bootstrap.sh, check-env.ps1
 
 ## Status
 
-The four product projects are feature complete against local fakes; the hardening phase (KMS, shared rate limiting,
+The four product projects are feature complete against local fakes; the hardening phase (shared rate limiting,
 persistent AI queue, metrics, error tracking, uploads) and the validation with real provider accounts are in progress.
 Do not take real payments before [docs/sandbox-validation.md](docs/sandbox-validation.md) is done.
 

@@ -5,6 +5,9 @@ Record the component versions deployed with each platform release here.
 
 ## [0.1.0] - 2026-12-09
 
+### Added (images from GHCR)
+- The api and mcp release workflows publish the images, `REGISTRY=ghcr.io/ponteguai` and the tags are the version (**docs/deploy.md**, **release-process.md**, **env-matrix.md**).
+
 ### Changed (ACME contact fixed in the Caddyfiles)
 - `ACME_EMAIL` is gone: the Let's Encrypt account contact is written directly as `email admin@ponteguai.com.br` in **Caddyfile**, **Caddyfile.selfhost** and **Caddyfile.cloudflare**, so compose, CI, `.env.example`, the docs and the validation commands no longer pass it. A forked deployment edits that line.
 

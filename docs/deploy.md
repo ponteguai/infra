@@ -210,7 +210,7 @@ git clone <your-git-host>/ponteguai-infra.git      # plus ponteguai-api and pont
 ./ponteguai-infra/scripts/bootstrap.sh --base-url https://github.com/your-org   # ...or let the script clone them
 ```
 
-Preferred (faster, reproducible): build the images in CI, push them to your registry and set `REGISTRY`, `API_TAG`, `MCP_TAG` in `.env`; the server then only needs `ponteguai-infra`.
+Images are built in CI: the api and mcp `release.yml` push `ghcr.io/ponteguai/api`, `api-tools` and `mcp` (tagged with the version, see [release-process](release-process.md)). Set `REGISTRY=ghcr.io/ponteguai`, `API_TAG` and `MCP_TAG` to that version in the infra `prd` config; the server then only needs `ponteguai-infra`, cloned with a **read-only deploy key** (one key on that repository: `ssh-keygen -t ed25519`, add the public key under Settings > Deploy keys, leave write access off). Building on the server is possible but a small VPS cannot build the Node images.
 
 ### Let's Encrypt prerequisites
 

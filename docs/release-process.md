@@ -48,9 +48,8 @@ gate is expected to cover so the platform can be released consistently. Every re
   carrying its changelog entry as the body. CI job **Version & CHANGELOG** (`scripts/check-release.mjs`) fails when `package.json`, the top
   changelog entry and the latest `vX.Y.Z` tag disagree, or the version is not higher than the latest release. Merge the Release PR with a **merge
   commit** (squashing it would make `dev` diverge from `main`).
-- **Release.** A push to `main` that changes `package.json` runs `release.yml`: it tags `vX.Y.Z` and publishes the GitHub release with that
-  changelog entry (it does nothing when the tag already exists). Pushes made with the default `GITHUB_TOKEN` do not start other workflows: a
-  workflow that must react to the tag (an image publish, for instance) needs a personal access token in `release.yml`, and the same applies to
+- **Release.** A push to `main` that changes `package.json` runs `release.yml` (it can also be run by hand: **Actions > Release > Run workflow**, branch `main`, which is how the very first release is started, because creating `main` from `dev` changes no file). It tags `vX.Y.Z`, publishes the GitHub release with that
+  changelog entry (the tag step does nothing when the tag already exists) and, in the api and mcp, builds and pushes the images to GHCR in the same workflow (`ghcr.io/ponteguai/api`, `api-tools` and `mcp`, tagged with the `package.json` version). The image publish lives in `release.yml` itself because pushes made with the default `GITHUB_TOKEN` do not start other workflows; the same limit applies to
   CI on the Release PR (`RELEASE_PR_TOKEN` secret, optional; without it re-run CI by hand).
 - Required checks per product repository (expected): typecheck, lint, unit tests, **database tests against Postgres as the runtime
   role** (api), end-to-end suite (api, storefront, dashboard), build, `docker build` of the Dockerfile, dependency audit. This repository: [ci.yml](../.github/workflows/ci.yml)
@@ -69,7 +68,7 @@ flowchart LR
 ```
 
 1. **Merge** the Release PR to `main` (CI green).
-2. **Tag**: `release.yml` tags each repository that changed (`vX.Y.Z`, from `package.json`) and publishes the GitHub release. For the api and mcp the tag is what the image build and push is meant to start (registry configured by `REGISTRY`; see the token note above); the dashboard, storefront and docs deploy from Git to Vercel (a push to `main` is a production deployment; use the project's preview deployment for the staging check, or a protected production branch).
+2. **Tag**: `release.yml` tags each repository that changed (`vX.Y.Z`, from `package.json`) and publishes the GitHub release. For the api and mcp the same workflow then builds and pushes the images to GHCR (`REGISTRY=ghcr.io/ponteguai`, `API_TAG` / `MCP_TAG` = the version, no `v`); the first time, open each package in GitHub (profile or organization > Packages > the package > Package settings) and set the visibility to **Public** so the VPS can pull without a token. The dashboard, storefront and docs deploy from Git to Vercel (a push to `main` is a production deployment; use the project's preview deployment for the staging check, or a protected production branch).
 3. **Staging** (the **platform operator's** full stack with sandbox accounts, never offered to tenants: they only use production; [sandbox-validation](sandbox-validation.md), [domain-plan](domain-plan.md#environments-tenants-only-use-production)): set the api/mcp tags in `compose/.env`,
    `docker compose pull && docker compose run --rm migrate && docker compose up -d`, check the frontend **preview deployment** against that api, then the smoke checks in
    [deploy.md](deploy.md#verify) and the sections of the sandbox checklist the release touches (billing changes: the Stripe

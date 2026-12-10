@@ -26,7 +26,7 @@ variable documented in the service tables below.
 |---|---|---|---|---|---|
 | `COMPOSE_PROFILES` | no | no | `localdb,selfhost-frontends` (in the example) | Profiles to start: `localdb` (Postgres container), `redis` (Redis, only with a second api instance), `whatsapp` (Evolution; also starts Redis), `selfhost-frontends` (dashboard + storefront containers: local full stack or Vercel-outage fallback), `maintenance`/`tools` (one-shot jobs). **Production: empty** (api + mcp + caddy). | you |
 | `BIND_ADDR` | no | no | `127.0.0.1` | Address the service ports (3000, 3001, 3002, 3100, 5432) are published on. Caddy (80/443) is the public entry point. | you |
-| `REGISTRY` | no | no | `ponteguai` | Image repository prefix. Set to your registry to run published images. | your container registry |
+| `REGISTRY` | no | no | `ponteguai` | Image repository prefix. Production: `ghcr.io/ponteguai` (the api and mcp release workflows publish `api`, `api-tools` and `mcp` there). | GHCR |
 | `API_TAG` | no | no | `local` | Tag of the `api` and `api-migrate` images. | release (see `release-process.md`) |
 | `DASHBOARD_TAG` | no | no | `local` | Tag of the `dashboard` image (profile `selfhost-frontends` only). | release |
 | `STOREFRONT_TAG` | no | no | `local` | Tag of the `storefront` image (profile `selfhost-frontends` only). | release |

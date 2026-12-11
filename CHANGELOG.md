@@ -10,6 +10,9 @@ Record the component versions deployed with each platform release here.
 - **scripts/deploy-ssh.sh**: forced command for the CI SSH key (only `deploy <api|mcp> <x.y.z>` is accepted). The api and mcp `release.yml` call a new `deploy.yml` after publishing (also runnable by hand to redeploy or roll back); it is a no-op until the `production` environment has `DEPLOY_HOST`. Optional Tailscale keeps the SSH port closed.
 - **scripts/compose.sh** reads `compose/versions.env` (git-ignored) so the deployed tags win over `API_TAG`/`MCP_TAG` in Doppler. One-time setup in **docs/deploy.md#automatic-deploy**; **release-process.md** and **env-matrix.md** updated.
 
+### Changed (CI only on dev)
+- CI in every repository runs on pushes to `dev` and on pull requests; pushes to `main` are not built again and the `dev` → `main` Release PR runs only the version/CHANGELOG check (**release-process.md**).
+
 ### Changed (docs have no host of their own)
 - The documentation is served by the storefront at `ponteguai.com.br/docs`, `/manual` and `/reference`; the leftover mentions of a `docs.` host and DNS record (README, deploy, domain-plan, operations) are gone.
 

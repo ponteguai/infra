@@ -1,8 +1,9 @@
 name: ci
 
 on:
+  # main is not built again: the merged code is what dev already passed (release.yml publishes from main)
   push:
-    branches: [main, dev]
+    branches: [dev]
   pull_request:
 
 permissions:
@@ -37,6 +38,8 @@ jobs:
         run: node scripts/check-release.mjs
 
   compose:
+    # dev -> main release PR: dev already passed this job on push; only release-check runs
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
     name: docker compose config
     runs-on: ubuntu-latest
     steps:
@@ -71,6 +74,8 @@ jobs:
           fi
 
   yamllint:
+    # dev -> main release PR: dev already passed this job on push; only release-check runs
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,12 +83,16 @@ jobs:
       - run: yamllint --strict compose .github .yamllint.yml
 
   shellcheck:
+    # dev -> main release PR: dev already passed this job on push; only release-check runs
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck scripts/*.sh
 
   caddy:
+    # dev -> main release PR: dev already passed this job on push; only release-check runs
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
     name: caddy validate
     runs-on: ubuntu-latest
     steps:
@@ -104,6 +113,8 @@ jobs:
           done
 
   env-matrix:
+    # dev -> main release PR: dev already passed this job on push; only release-check runs
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
     name: compose variables vs env matrix
     runs-on: ubuntu-latest
     steps:
@@ -113,6 +124,8 @@ jobs:
       - run: pwsh -File scripts/check-env.ps1 -ComposeOnly
 
   links:
+    # dev -> main release PR: dev already passed this job on push; only release-check runs
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
     name: markdown links
     runs-on: ubuntu-latest
     steps:

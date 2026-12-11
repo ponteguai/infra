@@ -34,7 +34,7 @@ Contents: [Prerequisites](#prerequisites) · [1. Supabase](#1-supabase) · [2. C
 ```mermaid
 flowchart LR
   user["Visitors, AI clients, provider webhooks"] --> cfdns["Cloudflare DNS (all records DNS only)"]
-  cfdns -->|"apex, www, app, docs, tenant domains"| vercel
+  cfdns -->|"apex, www, app, tenant domains"| vercel
   cfdns -->|"api, mcp: A record to the VPS"| caddy
   subgraph vercel["Vercel (gru1)"]
     sf["storefront project<br/>apex, www, tenant domains"]
@@ -457,7 +457,7 @@ Full per-service tables, including which are secrets: [env-matrix](env-matrix.md
 
 ### Domains
 
-1. In each project: **Settings > Domains > Add** the hostnames of the table above. Vercel shows the record to create for each one: a `CNAME` for `www`, `app` and `docs` (each **project has its own CNAME value**, for example `d1d4fc829fe7bc7c.vercel-dns-017.com` in Vercel's current docs) and an `A` record for the apex.
+1. In each project: **Settings > Domains > Add** the hostnames of the table above. Vercel shows the record to create for each one: a `CNAME` for `www` and `app` (each **project has its own CNAME value**, for example `d1d4fc829fe7bc7c.vercel-dns-017.com` in Vercel's current docs) and an `A` record for the apex.
 2. In Cloudflare create exactly those records, **DNS only (grey cloud)**. Do not copy values between projects.
    - *Which values are current?* Vercel's current documentation says each project has a unique CNAME target and that the dashboard "tailors" the `A`/`CNAME` values to the project; the older generic values (`A 76.76.21.21` for the apex and `cname.vercel-dns.com`) are still what the api falls back to when Vercel recommends nothing. Use what the Domains page shows; treat the generic ones as legacy and **unverified** for new projects.
 3. On the storefront project add **both** `ponteguai.com.br` and `www.ponteguai.com.br`. Vercel offers to redirect one to the other (Vercel recommends the `www` as canonical, *a trade-off*): decide whether `www.` redirects to the apex (the stores live at `ponteguai.com.br/<slug>`) or serves path mode too; the platform supports both, and the api's CORS allows both hosts. Recommended: **redirect `www.` to the apex** so a store has one URL.
@@ -540,7 +540,7 @@ One platform sender, `nao-responda@ponteguai.com.br`: authorize `EMAIL_FROM` at 
 
 Infrastructure
 - [ ] Nameservers at Registro.br point to Cloudflare; every record is **DNS only (grey)** (the proxy is [optional, later](#turn-on-the-cloudflare-proxy-optional))
-- [ ] Records: `api`, `mcp` as `A` to the VPS (DNS only, resolving **before** Caddy's first start); apex, `www`, `app`, `docs` **DNS only** with the values Vercel showed; no wildcard, no `cdn.` record
+- [ ] Records: `api`, `mcp` as `A` to the VPS (DNS only, resolving **before** Caddy's first start); apex, `www`, `app` **DNS only** with the values Vercel showed; no wildcard, no `cdn.` record
 - [ ] Supabase roles created, `platform_app` is `NOSUPERUSER NOBYPASSRLS` (`select rolname, rolsuper, rolbypassrls from pg_roles where rolname like 'platform%';`)
 - [ ] `docker compose run --rm migrate` printed `migrations up to date` (the schema is the baseline `0001_init.sql`, plus any later numbered file)
 - [ ] VPS firewall (provider level) allows 80/443 (tcp, and 443/udp) from anywhere and SSH only from you; `docker compose config --services` lists exactly `migrate api mcp caddy`; all services `healthy`

@@ -5,6 +5,9 @@ Record the component versions deployed with each platform release here.
 
 ## [0.1.0] - 2026-12-09
 
+### Changed (docs have no host of their own)
+- The documentation is served by the storefront at `ponteguai.com.br/docs`, `/manual` and `/reference`; the leftover mentions of a `docs.` host and DNS record (README, deploy, domain-plan, operations) are gone.
+
 ### Added (images from GHCR)
 - The api and mcp release workflows publish the images, `REGISTRY=ghcr.io/ponteguai` and the tags are the version (**docs/deploy.md**, **release-process.md**, **env-matrix.md**).
 

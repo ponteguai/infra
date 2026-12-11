@@ -69,7 +69,7 @@ The complete per-service tables, with defaults and which values are secrets: [en
    | Record | Type | Points to | Proxy |
    |---|---|---|---|
    | `ponteguai.com.br` | A | the address Vercel shows for the storefront project's apex | **DNS only (grey)** |
-   | `www`, `app`, `docs` | CNAME | the value Vercel shows for that project | **DNS only (grey)** |
+   | `www`, `app` | CNAME | the value Vercel shows for that project | **DNS only (grey)** |
    | `api` | A | VPS IPv4 | **DNS only (grey)** |
    | `mcp` | A | VPS IPv4 | **DNS only (grey)** |
    | `clerk`, `accounts`, `clkmail`, `clk._domainkey`, `clk2._domainkey` | CNAME | the values the Clerk Dashboard shows | DNS only |

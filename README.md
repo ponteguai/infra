@@ -28,7 +28,7 @@ The sibling links assume the repositories sit side by side (`scripts/bootstrap.p
 ```mermaid
 flowchart TB
   user["Browsers / AI clients / provider webhooks"] --> cfdns["Cloudflare DNS<br/>(all records DNS only)"]
-  cfdns -->|"apex, www, app, docs, tenant domains"| vercel
+  cfdns -->|"apex, www, app, tenant domains"| vercel
   cfdns -->|"api., mcp.: A record to the VPS"| caddy
   subgraph vercel["Vercel (gru1)"]
     sf["storefront<br/>apex, www., every tenant domain"]

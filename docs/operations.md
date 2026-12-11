@@ -22,7 +22,7 @@ points to tune after a month of real traffic, not measured values.
 
 Liveness decides restarts; readiness decides whether to send traffic and whether to page. An external uptime monitor
 should probe the **public** URLs (through DNS and TLS): `https://api.<domain>/health/live` and `/health/ready`,
-`https://app.<domain>`, `https://<domain>/api/health`, `https://docs.<domain>`, `https://mcp.<domain>/health`, one real store
+`https://app.<domain>`, `https://<domain>/api/health`, `https://<domain>/docs`, `https://mcp.<domain>/health`, one real store
 (`https://<domain>/<slug>`) and one custom domain. Probe from a network **outside Vercel** (and outside Cloudflare, if the proxy is on) (a third-party monitor), because they are dependencies of the answer. On shutdown (SIGTERM) the api drains for up to `SHUTDOWN_TIMEOUT_MS`:
 keep Docker's `stop_grace_period` above it.
 

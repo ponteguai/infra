@@ -229,11 +229,11 @@ Renewals are designed to rarely hit these limits. A hit is not an outage by itse
 
 ### Configure
 
-Secrets live in **Doppler** (project `ponteguai-infra`, config `prd`), not in a file on the server. The VPS needs the [Doppler CLI](https://docs.doppler.com/docs/install-cli) and a read-only **service token** for that config, and every compose command goes through `scripts/compose.sh`, which runs `doppler run -- docker compose ...` so the variables reach the containers:
+Secrets live in **Doppler** (project `infra`, config `prd`), not in a file on the server. The VPS needs the [Doppler CLI](https://docs.doppler.com/docs/install-cli) and a read-only **service token** for that config, and every compose command goes through `scripts/compose.sh`, which runs `doppler run -- docker compose ...` so the variables reach the containers:
 
 ```bash
 # once, on the VPS (as the deploy user)
-export DOPPLER_TOKEN=dp.st.prd.xxxx        # service token, access: read, config ponteguai-infra/prd. Keep it in a root-only file or `doppler configure set token`
+export DOPPLER_TOKEN=dp.st.prd.xxxx        # service token, access: read, config infra/prd. Keep it in a root-only file or `doppler configure set token`
 cd ponteguai-infra
 bash scripts/compose.sh config -q          # same as `docker compose config -q`, with Doppler's values
 ```

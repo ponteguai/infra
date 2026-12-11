@@ -6,10 +6,10 @@
 #   scripts/compose.sh up -d
 #
 # Every argument goes to `docker compose`, run inside compose/ through `doppler run`.
-# The VPS needs the Doppler CLI and a read-only SERVICE TOKEN of the `ponteguai-infra` project, `prd` config:
+# The VPS needs the Doppler CLI and a read-only SERVICE TOKEN of the `infra` project, `prd` config:
 #   export DOPPLER_TOKEN=dp.st.prd....        (or: echo "$token" | doppler configure set token --scope /)
 # A service token already pins the project and config. With a personal login instead, set them explicitly:
-#   DOPPLER_PROJECT=ponteguai-infra DOPPLER_CONFIG=prd scripts/compose.sh up -d
+#   DOPPLER_PROJECT=infra DOPPLER_CONFIG=prd scripts/compose.sh up -d
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

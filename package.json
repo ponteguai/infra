@@ -1,6 +1,6 @@
 {
   "name": "ponteguai-infra",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "UNLICENSED",
   "description": "Compose stack, Caddy edge, deploy runbook and operations docs of the Ponteguai platform. Only the version lives here: the release automation reads it."

@@ -3,6 +3,11 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [docs/release-process.md](docs/release-process.md).
 Record the component versions deployed with each platform release here.
 
+## [0.1.1] - 2026-12-11
+
+### Changed (plans have a dashboard screen)
+- **docs/deploy.md** (*Create the plans*): the plans can now be created and edited in the dashboard admin, **Administração da plataforma › Planos** (`/admin/plans`, dashboard 0.3.0): list, **Novo plano**, edit, monthly price change and archive/reactivate. The `/v1/admin/billing/plans` API reference stays for scripted setups.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added (automatic deploy)

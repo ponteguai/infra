@@ -27,10 +27,10 @@ variable documented in the service tables below.
 | `COMPOSE_PROFILES` | no | no | `localdb,selfhost-frontends` (in the example) | Profiles to start: `localdb` (Postgres container), `redis` (Redis, only with a second api instance), `whatsapp` (Evolution; also starts Redis), `selfhost-frontends` (dashboard + storefront containers: local full stack or Vercel-outage fallback), `maintenance`/`tools` (one-shot jobs). **Production: empty** (api + mcp + caddy). | you |
 | `BIND_ADDR` | no | no | `127.0.0.1` | Address the service ports (3000, 3001, 3002, 3100, 5432) are published on. Caddy (80/443) is the public entry point. | you |
 | `REGISTRY` | no | no | `ponteguai` | Image repository prefix. Production: `ghcr.io/ponteguai` (the api and mcp release workflows publish `api`, `api-tools` and `mcp` there). | GHCR |
-| `API_TAG` | no | no | `local` | Tag of the `api` and `api-migrate` images. | release (see `release-process.md`) |
+| `API_TAG` | no | no | `local` | Tag of the `api` and `api-migrate` images. | release; on the VPS `scripts/deploy.sh` records it in `compose/versions.env`, which wins over Doppler |
 | `DASHBOARD_TAG` | no | no | `local` | Tag of the `dashboard` image (profile `selfhost-frontends` only). | release |
 | `STOREFRONT_TAG` | no | no | `local` | Tag of the `storefront` image (profile `selfhost-frontends` only). | release |
-| `MCP_TAG` | no | no | `local` | Tag of the `mcp` image. | release |
+| `MCP_TAG` | no | no | `local` | Tag of the `mcp` image. | release; recorded in `compose/versions.env` like `API_TAG` |
 | `CADDYFILE` | no | no | `../caddy/Caddyfile.local` | Caddyfile mounted into the edge. Production: `../caddy/Caddyfile` (api + mcp, DNS-only records, Let's Encrypt); fallback: `../caddy/Caddyfile.selfhost`. The optional Cloudflare-proxy variant is not selected here but with the compose override `docker-compose.cloudflare.yml` (`COMPOSE_FILE`), which swaps in `Caddyfile.cloudflare`. | this repo |
 | `ACME_CA` | no | no | `https://acme-v02.api.letsencrypt.org/directory` | ACME directory of the production Caddyfiles. Set the staging directory `https://acme-staging-v02.api.letsencrypt.org/directory` for dry runs (certificates are not browser-trusted), empty again afterwards. | Let's Encrypt |
 | `ORIGIN_CERT` | no | no | `/etc/caddy/origin/origin.pem` | **Cloudflare-proxy variant only** (`docker-compose.cloudflare.yml`): path **inside the caddy container** of the Cloudflare Origin CA certificate. The override mounts `caddy/origin/` there. Not set in the default path. | Cloudflare > SSL/TLS > Origin Server |

@@ -347,7 +347,7 @@ Then apply the secrets (`docker compose up -d api`) and continue with [sandbox-v
 
 ### Operate
 
-- Update: change the tags (or `git pull` + `docker compose build`), `docker compose run --rm migrate`, `docker compose up -d`.
+- Update: automatic on each api/mcp release ([below](#automatic-deploy)); by hand, `scripts/deploy.sh api 1.4.2` (or `mcp`) does the same on the server: pull, migrate, start, wait for health, roll back on failure.
 - Logs rotate (`json-file`, 3 x 10 MB per service). Ship them elsewhere for retention ([operations](operations.md)).
 - Reboot safety: every service has `restart: unless-stopped`; Docker starts on boot.
 - Keep `caddy_data` (the ACME account and the Let's Encrypt certificates) in your backup/snapshot plan: it is what keeps a rebuilt server from re-issuing and meeting the rate limits.
@@ -367,6 +367,46 @@ Then apply the secrets (`docker compose up -d api`) and continue with [sandbox-v
 
   The same jobs exist as `pnpm storage:sweep`, `pnpm audit:purge` (and `:prod`) in the api repository; the `tools` profile runs them
   from source. Alert when a run fails or does not run (a heartbeat/uptime check that the cron wrote a line this week).
+
+### Automatic deploy
+
+When `release.yml` publishes an api or mcp image, its `deploy` job (the repository's `deploy.yml`) runs
+`ssh deploy@<host> deploy <api|mcp> <version>`. On the server that key is forced to [`scripts/deploy-ssh.sh`](../scripts/deploy-ssh.sh),
+which accepts only that command and runs [`scripts/deploy.sh`](../scripts/deploy.sh):
+
+1. one deploy at a time (`flock`), `git pull --ff-only` of this repository;
+2. `pull` the image; for the api, `run --rm migrate` (owner role) **before** touching the running service, so a failing migration stops the deploy with the old api still up;
+3. `up -d <service>` and wait for `127.0.0.1:3001/health/ready` (api) or `127.0.0.1:3100/health` (mcp), `DEPLOY_HEALTH_TIMEOUT` seconds (180);
+4. healthy: record the tag in `compose/versions.env`; not healthy: print the logs, start the previous tag again and fail the job.
+
+`compose/versions.env` (git-ignored, not secret) is read by `scripts/compose.sh` and wins over `API_TAG`/`MCP_TAG` in Doppler,
+so a later manual `scripts/compose.sh up -d` keeps the deployed versions; a tag set in the shell still wins over both.
+Rollback or redeploy of any published version: **Actions > Deploy > Run workflow** in the api/mcp repository, or `scripts/deploy.sh api 1.4.1` on the server.
+The rollback restarts code only: migrations are forward-only ([below](#rollback-and-migrations)).
+
+One-time setup:
+
+1. On the VPS, as `deploy`: store the Doppler service token for non-interactive runs and create the CI key.
+
+   ```bash
+   install -m 700 -d ~/.config/ponteguai
+   printf '%s' 'dp.st.prd....' > ~/.config/ponteguai/doppler-token && chmod 600 ~/.config/ponteguai/doppler-token
+   ssh-keygen -t ed25519 -N '' -C github-actions-deploy -f /tmp/gh-deploy
+   # one line in ~/.ssh/authorized_keys (adjust the path if the checkout lives elsewhere):
+   echo "command=\"$HOME/ponteguai/ponteguai-infra/scripts/deploy-ssh.sh\",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty $(cat /tmp/gh-deploy.pub)" >> ~/.ssh/authorized_keys
+   cat /tmp/gh-deploy   # copy into DEPLOY_SSH_KEY, then: shred -u /tmp/gh-deploy /tmp/gh-deploy.pub
+   ssh-keyscan -p 22 <host>   # copy into DEPLOY_KNOWN_HOSTS (run from a trusted machine)
+   ```
+
+   The server needs `flock` and `curl` (util-linux and curl, present on Debian/Ubuntu). Seed the current tags once so the
+   first rollback has a target: `printf 'API_TAG=%s\nMCP_TAG=%s\n' <api version> <mcp version> > compose/versions.env`.
+2. In **ponteguai-api** and **ponteguai-mcp**: Settings > Environments > `production`, with **required reviewers** if every deploy should be approved,
+   and the secrets `DEPLOY_HOST`, `DEPLOY_USER` (`deploy`), `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` and optionally `DEPLOY_PORT`.
+   Until `DEPLOY_HOST` exists the job only prints a notice.
+3. Network: the SSH port is closed to everything but the operator. Either add the secrets `TS_OAUTH_CLIENT_ID` and
+   `TS_OAUTH_SECRET` (a Tailscale OAuth client allowed to create `tag:ci` devices; the VPS on the same tailnet, `DEPLOY_HOST`
+   its tailnet name or 100.x address) — recommended, the port stays closed — or open SSH to GitHub's runner ranges
+   (`curl https://api.github.com/meta | jq .actions`, long and changing) with keys-only authentication.
 
 ### Turn on the Cloudflare proxy (optional)
 
@@ -646,7 +686,7 @@ arguments.
 
 **Frontends (Vercel):** *Instant Rollback*: in the project's **Deployments** list, promote a previous production deployment (Vercel re-points the production domains to it without rebuilding; *Instant Rollback availability depends on the plan: confirm on Vercel's page*). Environment variables are **not** rolled back with the deployment: a rollback after changing a variable needs the variable restored too. `NEXT_PUBLIC_*` values are baked into each deployment.
 
-**API (VPS):** redeploy the previous image tags (`API_TAG=1.4.1 docker compose up -d api`). Images are immutable and
+**API (VPS):** redeploy the previous image tag: **Actions > Deploy > Run workflow** with that version, or `scripts/deploy.sh api 1.4.1` on the server ([automatic deploy](#automatic-deploy); a deploy that fails its health check already rolls back by itself). Images are immutable and
 tagged per [release-process](release-process.md); keep the last three on the registry.
 
 **Database: migrations are forward-only.** The runner has no down migrations. A migration file runs in a transaction and

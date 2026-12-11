@@ -73,7 +73,7 @@ flowchart LR
    `docker compose pull && docker compose run --rm migrate && docker compose up -d`, check the frontend **preview deployment** against that api, then the smoke checks in
    [deploy.md](deploy.md#verify) and the sections of the sandbox checklist the release touches (billing changes: the Stripe
    test-clock run; payment changes: the Pagar.me sandbox; domain changes: section 8).
-4. **Production**: the same api/mcp commands with the same tags. Order: **api first** (migrations run before it starts), then **promote the frontends** (dashboard, storefront, docs) in Vercel, then mcp. Verify health, then one real checkout and one webhook delivery. Record the Vercel deployment ids.
+4. **Production**: automatic for the api and mcp: after publishing, `release.yml` calls `deploy.yml`, which runs `scripts/deploy.sh` on the VPS (migrate, start, health check, rollback; approve it in the `production` environment when it has required reviewers; [deploy.md](deploy.md#automatic-deploy)). Order: **api first** (migrations run before it starts), then **promote the frontends** (dashboard, storefront, docs) in Vercel, then mcp. Verify health, then one real checkout and one webhook delivery. Record the Vercel deployment ids.
 5. **Announce** (tenants, if user-facing) and record the platform release (the set of component versions) in this repository's `CHANGELOG.md`.
 
 **Build once, promote the artifact, with one exception.** The api and mcp images are environment independent: promote the
@@ -85,7 +85,7 @@ record the commit/tag, not only the image digest or deployment id.
 
 - Hotfix: branch from the production tag, fix, PR to `dev` and to `main` (cherry-pick if they moved apart), bump a PATCH, run the promotion
   path with the minimum checks that cover the fix.
-- Rollback: **frontends** with Vercel's Instant Rollback on the project (environment variables are not rolled back with it); **api/mcp** by redeploying the previous image tags. Schema changes are forward-only; a release that includes a migration must keep the
+- Rollback: **frontends** with Vercel's Instant Rollback on the project (environment variables are not rolled back with it); **api/mcp** by redeploying the previous image tags (Actions > Deploy > Run workflow, or `scripts/deploy.sh`). Schema changes are forward-only; a release that includes a migration must keep the
   previous version working (expand/contract). See [deploy.md](deploy.md#rollback-and-migrations).
 - Never edit an already-applied migration file; add a new one. Never re-tag a published version.
 

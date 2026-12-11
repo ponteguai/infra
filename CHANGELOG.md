@@ -5,6 +5,11 @@ Record the component versions deployed with each platform release here.
 
 ## [0.1.0] - 2026-12-09
 
+### Added (automatic deploy)
+- **scripts/deploy.sh** `<api|mcp> <version>`: lock, `git pull --ff-only`, pull, migrate (api) before touching the running service, `up -d`, wait for the health check, record the tag in `compose/versions.env`; when the new version is not healthy it starts the previous tag again and fails.
+- **scripts/deploy-ssh.sh**: forced command for the CI SSH key (only `deploy <api|mcp> <x.y.z>` is accepted). The api and mcp `release.yml` call a new `deploy.yml` after publishing (also runnable by hand to redeploy or roll back); it is a no-op until the `production` environment has `DEPLOY_HOST`. Optional Tailscale keeps the SSH port closed.
+- **scripts/compose.sh** reads `compose/versions.env` (git-ignored) so the deployed tags win over `API_TAG`/`MCP_TAG` in Doppler. One-time setup in **docs/deploy.md#automatic-deploy**; **release-process.md** and **env-matrix.md** updated.
+
 ### Changed (docs have no host of their own)
 - The documentation is served by the storefront at `ponteguai.com.br/docs`, `/manual` and `/reference`; the leftover mentions of a `docs.` host and DNS record (README, deploy, domain-plan, operations) are gone.
 

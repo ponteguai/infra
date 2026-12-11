@@ -6,6 +6,7 @@ node_modules/
 .env.*
 !.env.example
 compose/.env
+compose/versions.env
 *.pem
 *.key
 *.crt

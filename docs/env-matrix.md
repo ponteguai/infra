@@ -175,7 +175,7 @@ plan). When it is set, `STRIPE_WEBHOOK_SECRET` and `APP_URL` are required.
 (`/v1/admin/billing/plans`; the dashboard has no screen for it yet). The launch values are in
 [deploy](deploy.md#launch-plans-prices-fees-and-limits). `BILLING_PLANS` and `BILLING_TRIAL_DAYS` no longer exist: the api logs one warning at boot if they are
 still set and ignores them. To carry an existing `BILLING_PLANS` value over, run the one-off import
-([deploy](deploy.md#plans-the-first-deploy-and-upgrading-from-billing_plans)).
+([deploy](deploy.md#plans-the-first-deploy)).
 
 | Variable | Required | Secret | Default | Purpose | Where to obtain |
 |---|---|---|---|---|---|
@@ -239,7 +239,7 @@ Caddy's body cap on `api.` does not apply to uploads; the bucket's own limits (s
 **There is no variable for the platform admin.** A user is a platform admin if and only if their Clerk `publicMetadata.role` is exactly
 `"admin"` (never `unsafeMetadata`, which the user can edit); the api checks it through Clerk's Backend API on every `/v1/admin/*` request
 (cached 30 s; Clerk unreachable = `503`, fail closed). `PLATFORM_ADMIN_USER_IDS` was removed: the api logs one warning at boot if it is
-still set and ignores it. Steps and runbooks: [deploy](deploy.md#7-clerk) and [operations 5.10](operations.md#510-platform-admin-access-control-and-rotation).
+still set and ignores it. Steps and runbooks: [deploy](deploy.md#5-clerk-production) and [operations 5.10](operations.md#510-platform-admin-access-control-and-rotation).
 
 | Variable | Required | Secret | Default | Purpose | Where to obtain |
 |---|---|---|---|---|---|

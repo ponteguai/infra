@@ -315,7 +315,7 @@ POST /v1/admin/billing/plans
 
 A fee or price change applies from the next renewal invoice (price changes create a new Stripe price; subscribers keep theirs).
 
-Either way, finish with the doctor (below) and the plan checks of [sandbox-validation section 5](sandbox-validation.md#5-stripe-billing-and-test-clocks). Day-two runbooks (price, fee, archiving): [operations 5.24](operations.md#524-subscription-plans-prices-fees-and-archiving).
+Either way, finish with the doctor (below) and the plan checks of [sandbox-validation section 5](sandbox-validation.md#5-stripe-billing-and-test-clocks). Day-two changes (price, fee, archiving) are made in the same dashboard screen: see [Plans: the first deploy](#plans-the-first-deploy).
 
 **Doctor checks that concern plans and admin** (`docker compose run --rm --no-deps api node dist/cli/doctor.js`): `billing plans` (FAIL unless exactly one default plan exists; **WARN while the default plan is still fee 0 and unlimited**; says billing is off when `STRIPE_SECRET_KEY` is empty), `stripe: plan prices` (every **current** price exists in Stripe and is active, monthly, in BRL, with the amount stored in the database; retired prices still used by subscribers and archived plans with subscribers appear as information), `clerk: secret key` (a harmless read through Clerk's Backend API, the one the admin check uses) and `platform admin (clerk role)` (explains the role; it cannot tell whether anyone has it).
 
@@ -568,7 +568,7 @@ Live mode only after the test-clock validation ([sandbox-validation section 5](s
 Stripe prerequisites per plan:
 
 1. Nothing to create by hand when the api makes the price: `POST /v1/admin/billing/plans` with a monthly price in cents creates the **Stripe product and a monthly BRL price itself**. To reuse an existing price, give its `price_...` id: it must be **active, recurring monthly and in BRL** (the api reads the amount from Stripe and refuses anything else). Fees are charged in BRL only.
-2. **Customer portal** activated (Stripe Dashboard > Settings > Billing > Customer portal) with plan switching and cancellation enabled: tenants change plan and cancel there. When a price changes, the api adds the new price to the *default* portal configuration's allowed subscription updates; if there is no default configuration with plan switching enabled, or Stripe refuses, the answer says `portalSync: "manual"` and you add the price by hand ([operations 5.24](operations.md#524-subscription-plans-prices-fees-and-archiving)).
+2. **Customer portal** activated (Stripe Dashboard > Settings > Billing > Customer portal) with plan switching and cancellation enabled: tenants change plan and cancel there. When a price changes, the api adds the new price to the *default* portal configuration's allowed subscription updates; if there is no default configuration with plan switching enabled, or Stripe refuses, the answer says `portalSync: "manual"` and you add the price by hand ([Plans: the first deploy](#plans-the-first-deploy)).
 3. The webhook endpoint with the events listed above (`invoice.created` is what adds the fee: a healthy endpoint is part of billing).
 
 ## 7. E-mail

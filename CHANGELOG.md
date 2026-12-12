@@ -85,7 +85,7 @@ Record the component versions deployed with each platform release here.
 - `scripts/check-env.ps1` ignores `VERCEL` (set by the platform).
 
 ### Announcement needed
-- **Existing tenants' custom domains were reset to `pending` by the api's migration 0023** (new DNS records are needed): follow [operations 5.19](docs/operations.md#519-announcing-the-domain-reset-migration-0023) **before** deploying.
+- **Existing tenants' custom domains were reset to `pending` by the api's migration 0023** (new DNS records are needed): follow [operations 5.19](docs/operations.md#519-announcing-a-custom-domain-reset) **before** deploying.
 
 ### Added
 - Compose stack (Postgres, Redis, api, dashboard, storefront, MCP, Caddy, optional Evolution API), Caddyfiles, deployment runbook, architecture, environment matrix, sandbox validation checklist,

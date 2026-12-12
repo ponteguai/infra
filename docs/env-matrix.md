@@ -162,6 +162,7 @@ authorized sender at every provider you enable.
 | `DESIGN_LLM_MODEL` | no | no | `LLM_MODEL` | Model for store design suggestions; must accept images (same `provider/model` rule on the Gateway). | provider docs |
 | `DESIGN_AI_PER_HOUR` | no | no | `10` | Design suggestions per tenant per hour (1-1000); each is a paid call. A platform-wide cost guard on top of the plan's `designRunsPerMonth` limit. | cost decision |
 | `AI_DEBOUNCE_MS` | no | no | `1500` | How long an agent waits for follow-up messages before answering (0-30000). | tuning |
+| `MCP_HEALTH_URL` | no | no | `http://mcp:3100/health` | Where the admin platform health page (`GET /v1/admin/health`) checks the public MCP server and reads its version (at most every 30 s); `off` skips the check. | you |
 
 ### Billing (Stripe)
 

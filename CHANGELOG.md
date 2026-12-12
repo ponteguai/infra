@@ -5,6 +5,9 @@ Record the component versions deployed with each platform release here.
 
 ## [0.1.1] - 2026-12-11
 
+### Added (admin health)
+- `MCP_HEALTH_URL` (optional, default `http://mcp:3100/health`, `off` to skip): where the api's platform health page checks the public MCP server and reads its version; wired in **compose**, **.env.example** and **env-matrix.md**. Deploy api 0.4.0 and mcp 0.4.0 together to see the MCP version.
+
 ### Changed (plans have a dashboard screen)
 - **docs/deploy.md** (*Create the plans*): the plans can now be created and edited in the dashboard admin, **Administração da plataforma › Planos** (`/admin/plans`, dashboard 0.3.0): list, **Novo plano**, edit, monthly price change and archive/reactivate. The `/v1/admin/billing/plans` API reference stays for scripted setups.
 

@@ -120,7 +120,7 @@ compose/        docker-compose.yml, docker-compose.cloudflare.yml (optional prox
 caddy/          Caddyfile (production: api + mcp), Caddyfile.cloudflare (optional proxy variant), Caddyfile.selfhost (+ frontends), Caddyfile.local, origin/ (proxy variant: Origin CA files, git-ignored), explanation
 docs/           platform documentation
 scripts/        bootstrap.ps1 / bootstrap.sh, check-env.ps1
-.github/        CI for this repository, Dependabot, PR template
+.github/        CI for this repository, Dependabot
 ```
 
 `scripts/check-env.ps1` compares each service's `.env.example` and the variables its code reads with

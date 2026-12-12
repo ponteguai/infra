@@ -265,12 +265,10 @@ still set and ignores it. Steps and runbooks: [deploy](deploy.md#7-clerk) and [o
 | `NEXT_PUBLIC_STOREFRONT_URL` | recommended (build) | no | none | Storefront base: a store's address is `<this URL>/<slug>` (path mode; stores have no platform subdomain), also used for tracking links and design previews. | your DNS |
 | `NEXT_PUBLIC_STOREFRONT_ORDER_PATH` | no | no | `/pedido/{token}` | Path template of the order page. | n/a |
 | `NEXT_PUBLIC_STORAGE_ORIGIN` | no (build) | no | none (compose: `SUPABASE_URL`) | Origin the **browser** uploads images to (Supabase: `https://<ref>.supabase.co`); added to the CSP `connect-src`/`img-src`. Without it, in production, only manual image URLs work. | Supabase project URL |
-| `SENTRY_DSN` | no (runtime) | no (not a credential, but keep it out of public repos) | none | Error tracking, server and edge (Sentry project `dashboard`); unset = off. Only unexpected errors are reported (not 4xx), with personal data scrubbed. | Sentry > project `dashboard` > Client Keys |
-| `NEXT_PUBLIC_SENTRY_DSN` | no (build) | no | none | The same DSN for the browser; also derives the CSP `connect-src` origin. Redeploy after changing it. | same |
-| `SENTRY_ENVIRONMENT` | no | no | `NODE_ENV` | Environment tag of the server and edge errors (run time). Set `production`. | you |
-| `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | no (build) | no | `NODE_ENV` | Environment tag of the browser errors (build time). Set `production`. | you |
+| `NEXT_PUBLIC_SENTRY_DSN` | no (build) | no (not a credential, but keep it out of public repos) | none | Error tracking (Sentry project `dashboard`): one DSN for the server, the edge and the browser; unset = off. Also derives the CSP `connect-src` origin. Build time: redeploy after changing it. Only unexpected errors are reported (not 4xx), with personal data scrubbed. | Sentry > project `dashboard` > Client Keys |
+| `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | no (build) | no | `NODE_ENV` | Environment tag of the events (server and browser, build time). Set `production`. | you |
 | `NEXT_PUBLIC_SENTRY_RELEASE` | no | no | `package.json` version | Set by `next.config.ts` itself (server and browser report the same release); do not set it. | build |
-| `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0` | Fraction of server transactions traced (0-1). The browser sends no performance data. | tuning, mind the quota |
+| `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0` | Fraction of server transactions traced (0-1), read at run time. The browser sends no performance data. | tuning, mind the quota |
 | `SENTRY_AUTH_TOKEN` | no (build only) | **yes** | none | Uploads source maps while building; mark it Sensitive on Vercel. Without it the build does not touch Sentry. | Sentry > Settings > Auth Tokens |
 
 ## storefront
@@ -290,12 +288,10 @@ still set and ignores it. Steps and runbooks: [deploy](deploy.md#7-clerk) and [o
 | `DASHBOARD_ORIGINS` | recommended (runtime) | no | none | Dashboard origins allowed to embed `?preview=` iframes (`frame-ancestors`). `https://app.<domain>`. | your dashboard URL |
 | `FRONTEND_TRUST_TOKEN` | recommended (runtime, **server only**) | **yes** | none | Same value as the api's `FRONTEND_TRUST_TOKEN` (32+ chars). The storefront's server sends it as `X-Frontend-Token` (and the buyer's address as `X-Client-Ip` on per-buyer calls) so the api's rate limits do not see Vercel's shared egress address. Never `NEXT_PUBLIC_`; mark it Sensitive on Vercel. | shared with the api |
 | `TRUST_FORWARDED_FOR` | no (self-hosting only) | no | unset | `true` when a proxy in front **overwrites** `X-Forwarded-For`; ignored on Vercel. Compose sets it for the `selfhost-frontends` profile (Caddy hands over one value). | topology |
-| `SENTRY_DSN` | no (runtime) | no (not a credential, but keep it out of public repos) | none | Error tracking, server and edge (Sentry project `storefront`); unset = off. Only unexpected errors are reported (not 4xx); order tokens, the trust token, cookies and bodies are scrubbed. | Sentry > project `storefront` > Client Keys |
-| `NEXT_PUBLIC_SENTRY_DSN` | no (build) | no | none | The same DSN for the browser; also derives the CSP `connect-src` origin. Redeploy after changing it. | same |
-| `SENTRY_ENVIRONMENT` | no | no | `NODE_ENV` | Environment tag of the server and edge errors (run time). Set `production`. | you |
-| `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | no (build) | no | `NODE_ENV` | Environment tag of the browser errors (build time). Set `production`. | you |
+| `NEXT_PUBLIC_SENTRY_DSN` | no (build) | no (not a credential, but keep it out of public repos) | none | Error tracking (Sentry project `storefront`): one DSN for the server, the edge and the browser; unset = off. Also derives the CSP `connect-src` origin. Build time: redeploy after changing it. Only unexpected errors are reported (not 4xx); order tokens, the trust token, cookies and bodies are scrubbed. | Sentry > project `storefront` > Client Keys |
+| `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | no (build) | no | `NODE_ENV` | Environment tag of the events (server and browser, build time). Set `production`. | you |
 | `NEXT_PUBLIC_SENTRY_RELEASE` | no | no | `package.json` version | Set by `next.config.ts` itself (server and browser report the same release); do not set it. | build |
-| `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0` | Fraction of server transactions traced (0-1). The browser sends no performance data. | tuning, mind the quota |
+| `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0` | Fraction of server transactions traced (0-1), read at run time. The browser sends no performance data. | tuning, mind the quota |
 | `SENTRY_AUTH_TOKEN` | no (build only) | **yes** | none | Uploads source maps while building; mark it Sensitive on Vercel. Without it the build does not touch Sentry. | Sentry > Settings > Auth Tokens |
 
 ## mcp

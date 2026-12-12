@@ -5,6 +5,9 @@ Record the component versions deployed with each platform release here.
 
 ## [0.1.1] - 2026-12-11
 
+### Added (Sentry for every service)
+- The api, mcp, dashboard and storefront each report to their own Sentry project (`api`, `mcp`, `dashboard`, `storefront`, org `ponteguai`). Compose passes `MCP_SENTRY_DSN` to the mcp container as its `SENTRY_DSN` (the api keeps `SENTRY_DSN`); `SENTRY_ENVIRONMENT` and the sample rates are shared. **compose/.env.example** and **docs/env-matrix.md** document them, including the dashboard and storefront variables that live on Vercel (`SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `NEXT_PUBLIC_SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE`, optional `SENTRY_AUTH_TOKEN`). Deploy mcp, dashboard and storefront with their Sentry changes.
+
 ### Added (admin health)
 - `MCP_HEALTH_URL` (optional, default `http://mcp:3100/health`, `off` to skip): where the api's platform health page checks the public MCP server and reads its version; wired in **compose**, **.env.example** and **env-matrix.md**. Deploy api 0.4.0 and mcp 0.4.0 together to see the MCP version.
 

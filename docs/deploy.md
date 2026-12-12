@@ -291,26 +291,26 @@ Then make sure the `api` and `mcp` DNS records (DNS only) exist and resolve to t
 
 The baseline migration seeds exactly one plan, the **default** (`default` / "Padrão": no price, fee 0, unlimited, trial 0), which applies to every tenant without an entitled subscription. **Paid plans are not created by the migration.**
 
-**Create the plans in the dashboard admin, or through the admin API.** The dashboard has a screen for plans: **Administração da plataforma › Planos** (`https://app.ponteguai.com.br/admin/plans`, dashboard 0.3.0 or later) lists them and lets you create a plan (**Novo plano**), edit it, change its monthly price and archive or reactivate it; it calls the API below. After `migrate` and `up -d`, with Stripe configured ([6. Stripe](#6-stripe)) and your Clerk admin role set ([5. Clerk production](#5-clerk-production)), use that screen or call `/v1/admin/billing/plans` with your admin session token (see [the launch plans](#launch-plans-prices-fees-and-limits) below for the values). Edit the **default** plan first (`PATCH /v1/admin/billing/plans/<id>`): it applies to tenants without a subscription, so **give it restrictive limits**; its fee is never collected because there is no invoice to add it to (the doctor warns while it is still fee 0 and unlimited). Then create each paid plan with `POST`: key (an immutable slug), name, description, `feeBps`, the six limits (stores, members, WhatsApp numbers, AI agents, AI replies per month, design runs per month; `null` = unlimited), trial days, sort order, and either a **monthly price in cents** (`monthlyPriceCents`: the api creates the Stripe product and a monthly BRL price itself) or an existing `price_...` (`stripePriceId`: the api checks it: active, recurring monthly, BRL). In the screen the fee is typed in percent (`2` = `feeBps` 200), the price in reais and each limit as a number or **Ilimitado**. Without Stripe configured, paid plans and price changes answer `422 billing_not_configured`; only the default plan can be edited.
+**Create the plans in the dashboard admin, or through the admin API.** The dashboard has a screen for plans: **Administração da plataforma › Planos** (`https://app.ponteguai.com.br/admin/plans`, dashboard 0.3.0 or later) lists them and lets you create a plan (**Novo plano**), edit it, change its monthly price and archive or reactivate it; it calls the API below. After `migrate` and `up -d`, with Stripe configured ([6. Stripe](#6-stripe)) and your Clerk admin role set ([5. Clerk production](#5-clerk-production)), use that screen or call `/v1/admin/billing/plans` with your admin session token (see [the launch plans](#launch-plans-prices-fees-and-limits) below for the values). Edit the **default** plan first (`PATCH /v1/admin/billing/plans/<id>`): it applies to tenants without a subscription, so **give it restrictive limits**; its fee is never collected because there is no invoice to add it to (the doctor warns while it is still fee 0 and unlimited). Then create each paid plan with `POST`: key (an immutable slug), name, description, `feeBps`, the five limits (stores, members, WhatsApp numbers, AI agents, AI replies per month; `null` = unlimited; **do not send `designRunsPerMonth`**: the AI design feature was removed in api 0.5.0 and migration 0007 deleted that limit key from every plan), trial days, sort order, and either a **monthly price in cents** (`monthlyPriceCents`: the api creates the Stripe product and a monthly BRL price itself) or an existing `price_...` (`stripePriceId`: the api checks it: active, recurring monthly, BRL). In the screen the fee is typed in percent (`2` = `feeBps` 200), the price in reais and each limit as a number or **Ilimitado**. Without Stripe configured, paid plans and price changes answer `422 billing_not_configured`; only the default plan can be edited.
 
 #### Launch plans (prices, fees and limits)
 
-The ladder was sized so that the **cheapest plan covers a VPS plus its AI costs by itself**, and the fee falls as the plan grows (3% / 2% / 1%). Assumptions (estimates, measure and revisit in the first weeks): VPS about R$110/month, an AI reply about R$0.02, a design run about R$0.30, Stripe about 3.99% + R$0.39 per invoice.
+The ladder was sized so that the **cheapest plan covers a VPS plus its AI costs by itself**, and the fee falls as the plan grows (3% / 2% / 1%). Assumptions (estimates, measure and revisit in the first weeks): VPS about R$110/month, an AI reply about R$0.02, Stripe about 3.99% + R$0.39 per invoice.
 
-| Plan | `key` | `monthlyPriceCents` | `feeBps` | stores | members | channels | agents | `aiRepliesPerMonth` | `designRunsPerMonth` | `trialDays` | `sortOrder` |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Start | `start` | 14900 | 300 | 1 | 2 | 1 | 1 | 500 | 20 | 14 | 10 |
-| Pro | `pro` | 29900 | 200 | 3 | 5 | 3 | 3 | 2000 | 100 | 14 | 20 |
-| Scale | `scale` | 59900 | 100 | `null` | `null` | 10 | 10 | 10000 | 400 | 14 | 30 |
-| Padrão (default plan, edit it) | `default` | none | 0 (never collected) | 1 | 1 | 0 | 0 | 0 | 3 | 0 | 0 |
+| Plan | `key` | `monthlyPriceCents` | `feeBps` | stores | members | channels | agents | `aiRepliesPerMonth` | `trialDays` | `sortOrder` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Start | `start` | 14900 | 300 | 1 | 2 | 1 | 1 | 500 | 14 | 10 |
+| Pro | `pro` | 29900 | 200 | 3 | 5 | 3 | 3 | 2000 | 14 | 20 |
+| Scale | `scale` | 59900 | 100 | `null` | `null` | 10 | 10 | 10000 | 14 | 30 |
+| Padrão (default plan, edit it) | `default` | none | 0 (never collected) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 
-Why these numbers: a Start tenant at the AI cap costs about R$16 and leaves about R$127 a month after Stripe, more than the VPS; Pro leaves about R$217 and Scale about R$255 at the cap with no sales (the old R$249 Scale lost about R$81 a month at the AI cap). A store pays the least on Start below R$15,000 of monthly sales, on Pro between R$15,000 and R$30,000, and on Scale above R$30,000. Example body:
+Why these numbers: a Start tenant at the AI cap costs about R$10 and leaves about R$133 a month after Stripe, more than the VPS; Pro leaves about R$247 and Scale about R$375 at the cap with no sales (the old R$249 Scale left only about R$39 at the AI cap, less than the VPS). A store pays the least on Start below R$15,000 of monthly sales, on Pro between R$15,000 and R$30,000, and on Scale above R$30,000. Example body:
 
 ```json
 POST /v1/admin/billing/plans
 { "key": "start", "name": "Start", "description": "Para começar a vender", "feeBps": 300, "trialDays": 14, "sortOrder": 10,
   "monthlyPriceCents": 14900,
-  "limits": { "stores": 1, "members": 2, "channels": 1, "agents": 1, "aiRepliesPerMonth": 500, "designRunsPerMonth": 20 } }
+  "limits": { "stores": 1, "members": 2, "channels": 1, "agents": 1, "aiRepliesPerMonth": 500 } }
 ```
 
 A fee or price change applies from the next renewal invoice (price changes create a new Stripe price; subscribers keep theirs).
@@ -422,12 +422,7 @@ Not part of the first deploy. Do it when the VPS address is being attacked or sc
 | Webhooks | straight to Caddy | through the WAF: may need skip rules |
 | Firewall | 80/443 open to the world | 80/443 from Cloudflare's ranges only |
 
-Cloudflare's proxy read timeout is **125 seconds by default** on every plan and can only be raised on Enterprise (<https://developers.cloudflare.com/fundamentals/reference/connection-limits/> and the Error 524 page, read 2026-12-09; older material says 100 s). The **AI design suggestion** (`POST /v1/stores/{storeId}/theme/suggest`) waits for a model call and can take up to about two minutes: with the proxy on it is
-too close to the limit and a slow answer becomes a 524 for the store owner. **No code changes are part of this step**; decide before flipping which of these you accept:
-
-1. keep the model call (and its retries) under ~100 s end to end (a code/setting change in the api, to be done first), or
-2. serve the dashboard's **server-to-server** calls from a **DNS-only** hostname (for example `direct.ponteguai.com.br`: an `A` record, grey cloud, its own `Caddyfile.cloudflare` site block with automatic Let's Encrypt and `import real_ip`; the dashboard's `API_URL` points to it, `NEXT_PUBLIC_API_URL` and the browser keep `api.`). That hostname exposes the origin IP again and needs 80/443 open to the world, so it replaces step 5 below; or
-3. accept the 524 on slow suggestions (the request still finishes at the api; the store owner just retries).
+Cloudflare's proxy read timeout is **125 seconds by default** on every plan and can only be raised on Enterprise (<https://developers.cloudflare.com/fundamentals/reference/connection-limits/> and the Error 524 page, read 2026-12-09; older material says 100 s). **No api endpoint waits for a model call any more** (the AI design suggestion was removed in api 0.5.0; the WhatsApp agents answer from a background queue, not inside a request), so the 125 s limit no longer affects any request. **No code changes are part of this step.**
 
 Ordered steps (have the rollback below at hand; allow a short, low-traffic window):
 
@@ -440,7 +435,7 @@ Ordered steps (have the rollback below at hand; allow a short, low-traffic windo
 5. **Switch Caddy** to the proxy variant and set the hop count, in `compose/.env`: `COMPOSE_FILE=docker-compose.yml:docker-compose.cloudflare.yml` (`;` as separator on Windows), `API_TRUST_PROXY_HOPS=2` and `MCP_TRUST_PROXY_HOPS=2`
    (`1` = Caddy only, `2` = Cloudflare + Caddy; `Caddyfile.cloudflare` already hands the api a single `X-Forwarded-For` computed from `CF-Connecting-IP`, so `1` would give the same address, and `2` stays right if that replacement is ever removed). Then `docker compose config -q && docker compose up -d`.
 6. **Restrict the firewall** (the provider's, Docker bypasses `ufw`) so 80 and 443/tcp accept only [Cloudflare's IPv4 and IPv6 ranges](https://www.cloudflare.com/ips/) (443/udp is not needed: Cloudflare connects over TCP), 22 stays limited to you. Keep the list current: the Caddyfile carries a copy (checked 2026-12-08) for client-IP trust, and Let's Encrypt renewals are no longer possible or needed.
-7. **Verify** ([sandbox-validation](sandbox-validation.md#optional-checks-with-the-cloudflare-proxy-on)): `curl -sI https://api.ponteguai.com.br/health/live` shows `cf-ray` and `server: cloudflare`; no 525/526; a direct request to the VPS IP on 443 times out; a forged `X-Forwarded-For` or `CF-Connecting-IP` does not change the client address in the api log; a test webhook delivery from each provider succeeds (Cloudflare > Security > Events shows nothing blocked); the dashboard's design suggestion completes (or behaves as you chose above).
+7. **Verify** ([sandbox-validation](sandbox-validation.md#optional-checks-with-the-cloudflare-proxy-on)): `curl -sI https://api.ponteguai.com.br/health/live` shows `cf-ray` and `server: cloudflare`; no 525/526; a direct request to the VPS IP on 443 times out; a forged `X-Forwarded-For` or `CF-Connecting-IP` does not change the client address in the api log; a test webhook delivery from each provider succeeds (Cloudflare > Security > Events shows nothing blocked); the dashboard still loads data through the proxied `api.` host.
 8. Optional: the [Cache Rule for resolve](#optional-cloudflare-cache-rule-for-resolve).
 
 #### Back to DNS-only (rollback)
@@ -539,7 +534,7 @@ Suggested starting point (tune with real traffic): match the paths that take use
 
 ### Image upload size
 
-Vercel functions accept request bodies up to **4.5 MB** (Vercel's function limits; *confirm the current figure*). The dashboard shrinks images in the browser before they reach its server routes (design-studio images). Product and logo uploads go straight to Supabase and are not affected. Raising `UPLOAD_MAX_BYTES` above 4.5 MB is therefore fine for uploads but not for anything proxied through the dashboard.
+Vercel functions accept request bodies up to **4.5 MB** (Vercel's function limits; *confirm the current figure*). The dashboard shrinks images in the browser before they reach its server routes. Product and logo uploads go straight to Supabase and are not affected. Raising `UPLOAD_MAX_BYTES` above 4.5 MB is therefore fine for uploads but not for anything proxied through the dashboard.
 
 ### Verify
 
@@ -709,6 +704,8 @@ data itself was damaged use point-in-time recovery ([below](#backup-and-restore)
 
 Order of a release that changes the api contract: **api first** (expand), then the frontends; to undo, roll the frontends back first, then the api.
 
+**Api 0.5.0 (migration 0007).** `0007_remove_ai_design.sql` runs before the new api starts and is a *contract* step: it drops the `design_runs` table and removes the `designRunsPerMonth` key from every plan's limits (plans now have five limits). It is not reversible: rolling back to api 0.4.x after it leaves that version without its design table and limit key, so the old AI design routes fail. Take a backup before deploying 0.5.0 (see [Backup and restore](#backup-and-restore)), deploy the api first and the dashboard after, and do not send `designRunsPerMonth` when creating plans ([Plans: the first deploy](#plans-the-first-deploy)). `DESIGN_LLM_MODEL` and `DESIGN_AI_PER_HOUR` are gone: the api only logs a warning when they are still set, so remove them from the environment (Doppler or `compose/.env`).
+
 ## Backup and restore
 
 - **Supabase backups:** daily backups on paid plans and optional point-in-time recovery (PITR) as an add-on; retention
@@ -768,7 +765,7 @@ Rough monthly figures in USD for a small launch (a few dozen tenants). **These a
 | Clerk | 0 - 25 | Free tier covers early user counts; check MAU limits |
 | Stripe | per transaction | Fees are deducted from each platform charge |
 | E-mail providers | 0 | Free tiers cover early transactional volume |
-| LLM (Vercel AI Gateway) | usage | Bound by `DESIGN_AI_PER_HOUR` and the agents' reply limit; set a **budget** on the Gateway key |
+| LLM (Vercel AI Gateway) | usage | Bound by the agents' reply limit (`aiRepliesPerMonth`); set a **budget** on the Gateway key |
 | Sentry / logs / uptime | 0 - 30 | Free tiers first |
 | Object storage for backups | 1 - 5 | |
 | Domain | ~1 | |

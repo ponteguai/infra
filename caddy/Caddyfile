@@ -78,7 +78,7 @@ api.{$PLATFORM_DOMAIN} {
 
 	handle {
 		encode zstd gzip
-		# The design studio posts up to ~7 MB of base64 images; everything else is far smaller (the api enforces its own limits)
+		# Generous body cap; the api enforces its own, smaller limits per route
 		request_body {
 			max_size 8MB
 		}

@@ -493,7 +493,6 @@ flowchart LR
     br["Browsers, buyers"]
     wh["Provider webhooks"]
     cat["Catalog text written by tenants<br/>(returned to LLMs: treated as data)"]
-    url["Reference URLs for AI design (SSRF)"]
     aic["AI clients and their models<br/>(steerable by buyer text; bearer token only)"]
   end
   subgraph edge["Edge"]
@@ -522,12 +521,11 @@ flowchart LR
   svc -->|"service-role key, signed upload URLs"| st
   br -->|"signed PUT, direct to Supabase"| st
   adm --> tls
-  svc -->|"https only, public IPs only, per-hop validation"| url
 ```
 
 | Boundary | Control |
 |---|---|
-| Internet to edge | The API/MCP origin is **directly reachable** (DNS-only records; ports 80/443 open to the world, SSH restricted to your addresses) and presents a public Let's Encrypt certificate; nothing in front absorbs floods or filters requests, so per-IP limits in the api are the only throttle ([ADR 31](#adr-31-api-edge-dns-only--lets-encrypt-first-cloudflare-proxy-optional-later); the optional Cloudflare proxy adds WAF/DDoS absorption, a hidden origin IP and a firewall restricted to Cloudflare's ranges). `/metrics` not routed publicly, request body cap (8 MB for the design studio). The frontends are served by Vercel (certificates and DDoS mitigation are Vercel's) |
+| Internet to edge | The API/MCP origin is **directly reachable** (DNS-only records; ports 80/443 open to the world, SSH restricted to your addresses) and presents a public Let's Encrypt certificate; nothing in front absorbs floods or filters requests, so per-IP limits in the api are the only throttle ([ADR 31](#adr-31-api-edge-dns-only--lets-encrypt-first-cloudflare-proxy-optional-later); the optional Cloudflare proxy adds WAF/DDoS absorption, a hidden origin IP and a firewall restricted to Cloudflare's ranges). `/metrics` not routed publicly, request body cap (8 MB, generous; the api enforces its own smaller limits). The frontends are served by Vercel (certificates and DDoS mitigation are Vercel's) |
 | Edge to api | Client IP = the TCP peer seen by Caddy, which ignores any client-supplied `X-Forwarded-For`/`X-Real-IP`/`Forwarded` and hands the api **one** `X-Forwarded-For` value (`TRUST_PROXY_HOPS=1`; with the optional proxy `CF-Connecting-IP`, trusted only when the connection comes from a Cloudflare range, `TRUST_PROXY_HOPS=2`); per-IP rate limits on `/v1/public/*` (and the 600/min ceiling on `/mcp`); `/mcp` and its metadata are routed unmodified with the original `Host` ([3.9](#39-ai-access-authenticated-mcp)) |
 | Storefront (Vercel) to api | `X-Frontend-Token` = `FRONTEND_TRUST_TOKEN` (constant-time compare) lets the storefront's server name the buyer's IP in `X-Client-Ip` (per-buyer bucket) or, without an address, use a generous shared bucket (`FRONTEND_RATE_LIMIT_PER_MINUTE`); on `/v1/public/*` only; whoever holds the token chooses the IP that is counted, so it is a server secret (rotation: [operations 5.18](operations.md#518-rotating-frontend_trust_token)). Abusive traffic that reaches the shared bucket is stopped by a Vercel WAF rule ([deploy](deploy.md#abuse-protection-on-the-storefront-recommended)) |
 | Api to Vercel | `VERCEL_API_TOKEN` (team-scoped) adds, verifies and removes domains of the storefront project; never logged or returned. Anyone with it can attach any hostname to the storefront project and read every project of the team: dedicated team, expiry, rotation |
@@ -537,7 +535,7 @@ flowchart LR
 | Provider webhooks | Clerk/Stripe: signature (svix / Stripe); Pagar.me: Basic auth per store **and** re-read of the order with the tenant's key (refund events included); Evolution: per-channel Bearer secret (hashed); carriers: per-carrier signature over the raw body (none registered by default) |
 | Platform admin | `/v1/admin` answers 404 unless the Clerk user id is in `PLATFORM_ADMIN_USER_IDS`; no `x-tenant-id`, no impersonation, per-IP limit failing closed; every write audited as `platform_admin`, tenant reads audited in the tenant's trail; narrow system-scope policies, never `BYPASSRLS` |
 | Audit log | Append-only for every role (grants, RLS and a trigger); written in the audited transaction; purge only by the owner-role job |
-| LLM and tenant text | Tools are bound to one tenant/store/contact; model output for themes is structured data validated by a strict schema (no HTML/CSS); reference URLs go through an SSRF-hardened reader |
+| LLM and tenant text | Tools are bound to one tenant/store/contact and their arguments are validated by strict schemas; tenant and buyer text returned to a model is treated as data |
 | App to database | Runtime role without BYPASSRLS; migrations and the audit purge use a different (owner) role |
 
 | Data | Class | Where | Notes |
@@ -575,7 +573,7 @@ flowchart LR
 | 9 | ~~**Caddy on-demand TLS with an `ask` endpoint**, or Cloudflare for SaaS~~ **Superseded by ADR 30** | Was: automatic certificates for tenants' custom domains with a verification gate | Removed: no `ask` endpoint, no `INTERNAL_API_TOKEN`, no loopback hop, no `cdn.` record, no `DOMAIN_CNAME_TARGET`, no Cloudflare for SaaS |
 | 10 | **Evolution API for WhatsApp** (Baileys or Cloud API) | Fast to launch, one instance per channel | Baileys is unofficial and can be banned by WhatsApp; Evolution needs its own Postgres and sessions volume |
 | 11 | **Postgres-backed AI job queue** (hardening) | Durable turns without adding a broker; claim with `FOR UPDATE SKIP LOCKED` | Replaces the in-memory queue that lost turns on restart; one more table to monitor (`dead` jobs) |
-| 12 | **Redis for shared rate limiting** (hardening) | Per-process limits are bypassed when scaled horizontally | One more stateful dependency; when Redis is down reads fail open and checkout, payment links and design suggestions fail closed (503) |
+| 12 | **Redis for shared rate limiting** (hardening) | Per-process limits are bypassed when scaled horizontally | One more stateful dependency; when Redis is down reads fail open and checkout and payment links fail closed (503) |
 | 13 | **Forward-only migrations** | Simple, predictable | Rollback means roll forward; use expand/contract ([deploy](deploy.md)) |
 | 14 | **Multi-provider SMTP failover** (Brevo, Mailjet, Resend, SendPulse, generic) | An outage of one provider costs one timeout | Every provider must authorize `EMAIL_FROM` (SPF/DKIM) |
 | 15 | **Separate repositories, no monorepo; this repo holds infra and platform docs** | Independent release cadence | Cross-repo contracts (env vars, ports, health paths) must be kept in sync: `scripts/check-env.ps1` |
@@ -633,7 +631,7 @@ flowchart LR
   `CF-Connecting-IP` and `True-Client-IP`, so `TRUST_PROXY_HOPS=1`. The Cloudflare proxy (orange cloud, Origin CA, Cloudflare ranges in the firewall and in Caddy, `TRUST_PROXY_HOPS=2`) is an **optional later hardening step**: `caddy/Caddyfile.cloudflare` plus the compose override `docker-compose.cloudflare.yml`, with a runbook and a rollback in [deploy](deploy.md#turn-on-the-cloudflare-proxy-optional).
 - **Consequences:** (+) fewer moving parts and secrets at launch; certificates renew by themselves; per-IP limits see the real client directly; no dependency on Cloudflare's IP list; a flat 80/443 firewall rule. (-) **the origin IP is exposed** (DNS and certificate-transparency logs name the hosts), so scanning and direct floods hit the VPS;
   **no free WAF or DDoS absorption** (the provider's network protection and the api's per-IP limits are all there is); Let's Encrypt **rate limits** apply (5 certificates per exact identifier set per 7 days, so never wipe `caddy_data`; staging CA for dry runs); issuance needs DNS and ports 80/443 correct before the first start; the DNS records reveal the VPS provider.
-  Triggers to flip the proxy: sustained attack or scanning, abuse notices from the provider, wanting WAF rules or edge caching ([operations 5.22](operations.md#522-origin-ip-exposed-ddos-or-scanning-turn-the-cloudflare-proxy-on)). Flipping it also constrains the AI design suggestion (a model call of up to about 2 minutes against Cloudflare's 125 s limit): the options are in the runbook.
+  Triggers to flip the proxy: sustained attack or scanning, abuse notices from the provider, wanting WAF rules or edge caching ([operations 5.22](operations.md#522-origin-ip-exposed-ddos-or-scanning-turn-the-cloudflare-proxy-on)). Flipping it needs no change for request time: no api endpoint waits for a model call any more, so Cloudflare's 125 s limit does not affect one.
 
 ### ADR 29: Frontends on Vercel, API on a VPS
 
@@ -654,6 +652,6 @@ flowchart LR
 - **Consequences:**
   - *Lock-in:* the custom-domain model is bound to Vercel's domains API and to Vercel for Platforms. Leaving means re-pointing every tenant's DNS to a new edge (the fallback VPS cannot serve them) and writing another `DomainProvisioner`; the port keeps that to one adapter.
   - *Cost:* Pro plan required (Hobby caps a project at 50 custom domains and is for non-commercial use; *verify*), per-seat price plus usage. Vercel limits domain additions to ~100/hour, verifications to ~50/hour and removals to ~100/hour per team: bulk onboarding must be spread out.
-  - *4.5 MB:* Vercel functions accept at most 4.5 MB of request body; anything that posts larger bodies through a Vercel function fails with `413`. Product and logo uploads go straight to Supabase, the AI design studio's images are downscaled in the dashboard before they are posted.
+  - *4.5 MB:* Vercel functions accept at most 4.5 MB of request body; anything that posts larger bodies through a Vercel function fails with `413`. Product and logo uploads go straight to Supabase.
   - *Tenant DNS:* tenants must publish the records the dashboard shows (a subdomain CNAME, or an apex A record, and sometimes a TXT) and can take minutes to hours to become active. A name held by another Vercel account needs the TXT ownership challenge.
   - *Security:* the Vercel token can attach hostnames to the storefront project: team-scoped token, expiry, rotation, never logged ([trust boundaries](#6-trust-boundaries-and-data-classification)).

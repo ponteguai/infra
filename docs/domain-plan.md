@@ -92,7 +92,7 @@ Not needed to launch. Do it when the VPS address is attacked or scanned, or when
 [deploy, "Turn on the Cloudflare proxy"](deploy.md#turn-on-the-cloudflare-proxy-optional) (and "Back to DNS-only" for the rollback). In short: the `api`/`mcp` records become **proxied (orange)**, SSL/TLS mode **Full (strict)**,
 Caddy switches to `Caddyfile.cloudflare` with a Cloudflare **Origin CA** certificate, the firewall narrows to Cloudflare's ranges, and `TRUST_PROXY_HOPS` becomes `2`. Things to know before flipping:
 
-- Cloudflare's proxy read timeout is **125 s** (error 524): the AI design suggestion (a model call of up to 2 minutes) is then too close to the limit, see the runbook.
+- Cloudflare's proxy read timeout is **125 s** (error 524): no api endpoint waits for a model call any more (the AI design suggestion was removed in api 0.5.0), so the limit no longer affects an api request.
 - Webhook senders (Stripe, Pagar.me, Clerk/svix, Evolution) can be challenged by the WAF: add skip rules.
 - The Cache Rule for `GET /v1/public/resolve` ([deploy](deploy.md#optional-cloudflare-cache-rule-for-resolve)) only exists once the proxy is on.
 

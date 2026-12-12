@@ -185,8 +185,6 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_API_URL: ${LLM_API_URL:-https://ai-gateway.vercel.sh/v1}
       LLM_MODEL: ${LLM_MODEL:-openai/gpt-4o-mini}
-      DESIGN_LLM_MODEL: ${DESIGN_LLM_MODEL:-}
-      DESIGN_AI_PER_HOUR: ${DESIGN_AI_PER_HOUR:-10}
       AI_DEBOUNCE_MS: ${AI_DEBOUNCE_MS:-1500}
       MCP_HEALTH_URL: ${MCP_HEALTH_URL:-http://mcp:3100/health}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}

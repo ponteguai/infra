@@ -157,11 +157,9 @@ authorized sender at every provider you enable.
 | `EVOLUTION_API_URL` | if `EVOLUTION_API_KEY` | no | none | Evolution API base URL. Set with the key or not at all; without it channels cannot be created. | your Evolution deployment (`http://evolution:8080` in compose) |
 | `EVOLUTION_API_KEY` | if `EVOLUTION_API_URL` | yes | none | Evolution global API key (its `AUTHENTICATION_API_KEY`), or, with `EVOLUTION_INSTANCE_PREFIX`, the gatekeeper project key. | you generate it; Evolution reads the same value (a project key: `add-project` on the gatekeeper) |
 | `EVOLUTION_INSTANCE_PREFIX` | no | no | none | Set when Evolution is shared behind a gatekeeper (e.g. `ponteguai-`): channels are created, connected and deleted through `<url>/gatekeeper` with the project key, instance names start with the prefix, and each instance's own token (returned at creation) is stored encrypted and used to read its state and send messages. Needs the URL and key. | the prefix registered for the project on the gatekeeper |
-| `LLM_API_KEY` | no | yes | none | OpenAI-compatible key, by default a **Vercel AI Gateway** API key. Without it conversations are stored but not answered and the design studio is off. | Vercel dashboard > AI Gateway (or the provider, when `LLM_API_URL` points elsewhere) |
+| `LLM_API_KEY` | no | yes | none | OpenAI-compatible key, by default a **Vercel AI Gateway** API key. Used only by the WhatsApp agents. Without it conversations are stored but not answered. | Vercel dashboard > AI Gateway (or the provider, when `LLM_API_URL` points elsewhere) |
 | `LLM_API_URL` | no | no | `https://ai-gateway.vercel.sh/v1` | OpenAI-compatible base URL. Another provider directly, e.g. Gemini: `https://generativelanguage.googleapis.com/v1beta/openai`. | provider docs |
 | `LLM_MODEL` | no | no | `openai/gpt-4o-mini` | Model of the WhatsApp agents. On the Gateway ids are `provider/model` (a bare name fails the boot); with another endpoint use its own names (Gemini: `gemini-2.5-flash`). | provider docs |
-| `DESIGN_LLM_MODEL` | no | no | `LLM_MODEL` | Model for store design suggestions; must accept images (same `provider/model` rule on the Gateway). | provider docs |
-| `DESIGN_AI_PER_HOUR` | no | no | `10` | Design suggestions per tenant per hour (1-1000); each is a paid call. A platform-wide cost guard on top of the plan's `designRunsPerMonth` limit. | cost decision |
 | `AI_DEBOUNCE_MS` | no | no | `1500` | How long an agent waits for follow-up messages before answering (0-30000). | tuning |
 | `MCP_HEALTH_URL` | no | no | `http://mcp:3100/health` | Where the admin platform health page (`GET /v1/admin/health`) checks the public MCP server and reads its version (at most every 30 s); `off` skips the check. | you |
 
@@ -170,7 +168,7 @@ authorized sender at every provider you enable.
 Leave `STRIPE_SECRET_KEY` empty to run without plans or limits (no limits are enforced and every tenant behaves as on an unlimited
 plan). When it is set, `STRIPE_WEBHOOK_SECRET` and `APP_URL` are required.
 
-**The plans are not environment variables.** Price, fee, limits (stores, members, WhatsApp numbers, AI agents, AI replies and design runs per month) and trial days live in the database (tables `billing_plans` and
+**The plans are not environment variables.** Price, fee, limits (stores, members, WhatsApp numbers, AI agents and AI replies per month) and trial days live in the database (tables `billing_plans` and
 `billing_plan_prices`) and are managed by the platform admin through the API
 (`/v1/admin/billing/plans`; the dashboard has no screen for it yet). The launch values are in
 [deploy](deploy.md#launch-plans-prices-fees-and-limits). `BILLING_PLANS` and `BILLING_TRIAL_DAYS` no longer exist: the api logs one warning at boot if they are
@@ -186,7 +184,7 @@ still set and ignores them. To carry an existing `BILLING_PLANS` value over, run
 
 | Variable | Required | Secret | Default | Purpose | Where to obtain |
 |---|---|---|---|---|---|
-| `REDIS_URL` | prod with more than one replica | yes (may carry a password) | none (compose sets `redis://redis:6379`) | Shared rate-limit counters so every replica enforces the same limits (`rediss://` = TLS). Without it limits are per process (production warns). When Redis is down, read endpoints fail open and checkout, payment links and AI design suggestions fail closed (503). | the `redis` service, or a managed Redis (**Upstash**: `rediss://default:<password>@<name>.upstash.io:6379`; it bills per command and every rate-limited request is one command, so set a budget; use the region closest to the VPS because each command has a 500 ms timeout) |
+| `REDIS_URL` | prod with more than one replica | yes (may carry a password) | none (compose sets `redis://redis:6379`) | Shared rate-limit counters so every replica enforces the same limits (`rediss://` = TLS). Without it limits are per process (production warns). When Redis is down, read endpoints fail open and checkout and payment links fail closed (503). | the `redis` service, or a managed Redis (**Upstash**: `rediss://default:<password>@<name>.upstash.io:6379`; it bills per command and every rate-limited request is one command, so set a budget; use the region closest to the VPS because each command has a 500 ms timeout) |
 | `REDIS_KEY_PREFIX` | no | no | `ponteguai:` | Key prefix (letters, digits, `: _ -`, max 40). | n/a |
 | `REDIS_CONNECT_TIMEOUT_MS` | no | no | `2000` | Redis connect timeout (100-30000). | tuning |
 | `REDIS_COMMAND_TIMEOUT_MS` | no | no | `500` | Redis command timeout (50-10000). | tuning |
@@ -265,6 +263,7 @@ still set and ignores it. Steps and runbooks: [deploy](deploy.md#5-clerk-product
 | `NEXT_PUBLIC_STOREFRONT_URL` | recommended (build) | no | none | Storefront base: a store's address is `<this URL>/<slug>` (path mode; stores have no platform subdomain), also used for tracking links and design previews. | your DNS |
 | `NEXT_PUBLIC_STOREFRONT_ORDER_PATH` | no | no | `/pedido/{token}` | Path template of the order page. | n/a |
 | `NEXT_PUBLIC_STORAGE_ORIGIN` | no (build) | no | none (compose: `SUPABASE_URL`) | Origin the **browser** uploads images to (Supabase: `https://<ref>.supabase.co`); added to the CSP `connect-src`/`img-src`. Without it, in production, only manual image URLs work. | Supabase project URL |
+| `STORE_MCP_URL` | no (runtime, server-side) | no | `https://mcp.<storefront host without www.>` (derived from `NEXT_PUBLIC_STOREFRONT_URL`) | Public base address of the MCP server (no path, e.g. `https://mcp.ponteguai.com.br`). It feeds the **Copiar prompt** card on the store's appearance tab (`<URL>/stores/<slug>/mcp`): the owner pastes the prompt into their AI tool, which builds a custom frontend. For localhost or an IP storefront there is no derived address and the prompt names only the store slug. A Vercel variable only: compose does not pass it. | your DNS (the `mcp.` host) |
 | `NEXT_PUBLIC_SENTRY_DSN` | no (build) | no (not a credential, but keep it out of public repos) | none | Error tracking (Sentry project `dashboard`): one DSN for the server, the edge and the browser; unset = off. Also derives the CSP `connect-src` origin. Build time: redeploy after changing it. Only unexpected errors are reported (not 4xx), with personal data scrubbed. | Sentry > project `dashboard` > Client Keys |
 | `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | no (build) | no | `NODE_ENV` | Environment tag of the events (server and browser, build time). Set `production`. | you |
 | `NEXT_PUBLIC_SENTRY_RELEASE` | no | no | `package.json` version | Set by `next.config.ts` itself (server and browser report the same release); do not set it. | build |

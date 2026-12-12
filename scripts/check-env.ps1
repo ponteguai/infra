@@ -43,6 +43,7 @@ $notInCompose = @{
         NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL = 'Dockerfile default'
         NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL = 'Dockerfile default'
         NEXT_PUBLIC_STOREFRONT_ORDER_PATH = 'Dockerfile default'
+        STORE_MCP_URL = 'Vercel only'
     }
     storefront = @{ DEV_STORE_SLUG = 'development only' }
 }

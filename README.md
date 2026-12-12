@@ -6,7 +6,7 @@ or on its **own domain**, and WhatsApp sales agents. Tenants bring **their own P
 platform never holds funds; it earns a Stripe subscription plus a percentage of each tenant's revenue, added as a second
 line to the renewal invoice. Authentication is Clerk, e-mail goes through a multi-provider failover, a public read-only MCP
 server lets AI tools build store pages against the public API, an **authenticated MCP server inside the api** (opt-in per
-company, OAuth through Clerk) lets AI clients such as Claude, Cursor and VS Code manage a company's shop, and an AI design studio proposes store themes.
+company, OAuth through Clerk) lets AI clients such as Claude, Cursor and VS Code manage a company's shop, and owners can hand a prompt to their own AI tool (ChatGPT, Claude, Lovable...), which builds a custom frontend through the public MCP server.
 
 This repository (`ponteguai-infra`) is the **entry point of the platform**: how the pieces fit together, how to run them
 locally, and everything needed to deploy and operate them. It contains no product code.

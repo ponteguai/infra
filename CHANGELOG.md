@@ -3,6 +3,21 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [docs/release-process.md](docs/release-process.md).
 Record the component versions deployed with each platform release here.
 
+## [0.1.2] - 2026-12-12
+
+Platform release with **api 0.5.0** (AI design generation removed) and a dashboard that shows the "build your own frontend with an AI tool" prompt.
+
+### Removed (AI design wiring)
+- `DESIGN_LLM_MODEL` and `DESIGN_AI_PER_HOUR` are removed from **compose/docker-compose.yml**, **compose/.env.example** and **docs/env-matrix.md**: api 0.5.0 no longer has the design model or its hourly guard and only logs a warning when they are still set. Remove them from Doppler or `compose/.env`. `LLM_API_KEY`, `LLM_API_URL` and `LLM_MODEL` now serve only the WhatsApp agents.
+
+### Changed (docs for api 0.5.0)
+- **Migration 0007** (`0007_remove_ai_design.sql`) runs before api 0.5.0 starts and drops the `design_runs` table and the `designRunsPerMonth` key of every plan's limits (plans now have five limits: stores, members, channels, agents, `aiRepliesPerMonth`). It is not reversible: back up first, deploy the api before the dashboard ([docs/deploy.md](docs/deploy.md#rollback-and-migrations)). **Plans created through `docs/deploy.md` must not send `designRunsPerMonth` any more**: the plan table, the example body and the margin figures (no design runs) are updated.
+- **docs/deploy.md**, **docs/domain-plan.md**, **docs/architecture.md**, **docs/operations.md**, **docs/sandbox-validation.md**: no api endpoint waits for a model call any more, so Cloudflare's 125 s proxy timeout (524) affects none (the options for the AI design suggestion are gone); the design studio runbook steps, the `design_runs` data inventory row, the SSRF reference-URL node of the trust diagram and the Redis fail-closed notes are removed; sandbox section 6 validates only the Gateway and the agents.
+- **README.md**, **caddy/README.md**, **caddy/Caddyfile**, **caddy/Caddyfile.cloudflare**: the AI design studio sentence is replaced by the prompt owners hand to their own AI tool, which builds a custom frontend through the public MCP server. The Caddy 8 MB body cap is unchanged; its comment no longer refers to the design studio.
+
+### Added
+- **docs/env-matrix.md** documents the dashboard's optional `STORE_MCP_URL` (public MCP base address, default `https://mcp.<storefront host without www.>`; a Vercel variable, not passed by compose). **scripts/check-env.ps1** lists it among the dashboard variables compose does not pass.
+
 ## [0.1.1] - 2026-12-11
 
 ### Added (Sentry for every service)

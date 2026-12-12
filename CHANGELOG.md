@@ -3,6 +3,17 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [docs/release-process.md](docs/release-process.md).
 Record the component versions deployed with each platform release here.
 
+## [0.1.1] - 2026-12-11
+
+### Added (Sentry for every service)
+- The api, mcp, dashboard and storefront each report to their own Sentry project (`api`, `mcp`, `dashboard`, `storefront`, org `ponteguai`). Compose passes `MCP_SENTRY_DSN` to the mcp container as its `SENTRY_DSN` (the api keeps `SENTRY_DSN`); `SENTRY_ENVIRONMENT` and the sample rates are shared. **compose/.env.example** and **docs/env-matrix.md** document them, including the dashboard and storefront variables that live on Vercel (`NEXT_PUBLIC_SENTRY_DSN` and `NEXT_PUBLIC_SENTRY_ENVIRONMENT`, one value each for server, edge and browser, plus `SENTRY_TRACES_SAMPLE_RATE` and the optional `SENTRY_AUTH_TOKEN`). Deploy mcp, dashboard and storefront with their Sentry changes.
+
+### Added (admin health)
+- `MCP_HEALTH_URL` (optional, default `http://mcp:3100/health`, `off` to skip): where the api's platform health page checks the public MCP server and reads its version; wired in **compose**, **.env.example** and **env-matrix.md**. Deploy api 0.4.0 and mcp 0.4.0 together to see the MCP version.
+
+### Changed (plans have a dashboard screen)
+- **docs/deploy.md** (*Create the plans*): the plans can now be created and edited in the dashboard admin, **Administração da plataforma › Planos** (`/admin/plans`, dashboard 0.3.0): list, **Novo plano**, edit, monthly price change and archive/reactivate. The `/v1/admin/billing/plans` API reference stays for scripted setups.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added (automatic deploy)
@@ -74,7 +85,7 @@ Record the component versions deployed with each platform release here.
 - `scripts/check-env.ps1` ignores `VERCEL` (set by the platform).
 
 ### Announcement needed
-- **Existing tenants' custom domains were reset to `pending` by the api's migration 0023** (new DNS records are needed): follow [operations 5.19](docs/operations.md#519-announcing-the-domain-reset-migration-0023) **before** deploying.
+- **Existing tenants' custom domains were reset to `pending` by the api's migration 0023** (new DNS records are needed): follow [operations 5.19](docs/operations.md#519-announcing-a-custom-domain-reset) **before** deploying.
 
 ### Added
 - Compose stack (Postgres, Redis, api, dashboard, storefront, MCP, Caddy, optional Evolution API), Caddyfiles, deployment runbook, architecture, environment matrix, sandbox validation checklist,

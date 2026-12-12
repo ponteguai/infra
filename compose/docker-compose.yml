@@ -188,6 +188,7 @@ services:
       DESIGN_LLM_MODEL: ${DESIGN_LLM_MODEL:-}
       DESIGN_AI_PER_HOUR: ${DESIGN_AI_PER_HOUR:-10}
       AI_DEBOUNCE_MS: ${AI_DEBOUNCE_MS:-1500}
+      MCP_HEALTH_URL: ${MCP_HEALTH_URL:-http://mcp:3100/health}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     depends_on:
@@ -346,6 +347,11 @@ services:
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
       MCP_RATE_LIMIT_PER_MINUTE: ${MCP_RATE_LIMIT_PER_MINUTE:-120}
       TRUST_PROXY_HOPS: ${MCP_TRUST_PROXY_HOPS:-1}
+      # Its own Sentry project: the api's SENTRY_DSN is a different one. Environment and sample rates are shared with the api.
+      SENTRY_DSN: ${MCP_SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+      SENTRY_SAMPLE_RATE: ${SENTRY_SAMPLE_RATE:-}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-}
     depends_on:
       api:
         condition: service_healthy

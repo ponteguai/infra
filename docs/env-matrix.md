@@ -44,6 +44,7 @@ variable documented in the service tables below.
 | `MCP_ALLOWED_ORIGINS` | no | no | empty | Same as the MCP server's. | you |
 | `MCP_RATE_LIMIT_PER_MINUTE` | no | no | `120` | Same as the MCP server's. | you |
 | `MCP_TRUST_PROXY_HOPS` | no | no | `1` | Becomes the MCP server's `TRUST_PROXY_HOPS`. `1` = Caddy only (default); `2` = Cloudflare proxy + Caddy (optional variant). | topology |
+| `MCP_SENTRY_DSN` | no | no (not a credential, but keep it out of public repos) | empty | Becomes the MCP server's `SENTRY_DSN` (its own Sentry project; the api's `SENTRY_DSN` is another one). `SENTRY_ENVIRONMENT`, `SENTRY_SAMPLE_RATE` and `SENTRY_TRACES_SAMPLE_RATE` are shared with the api. | Sentry > project `mcp` > Client Keys |
 | `IMAGE_OPTIMIZE_HOSTS` | no | no | empty | Build argument of the storefront image (see the storefront table). | your CDN hostnames |
 
 Derived by compose from `PLATFORM_DOMAIN` (`https://` always, TLS is terminated before the api): api `APP_URL` =
@@ -162,6 +163,7 @@ authorized sender at every provider you enable.
 | `DESIGN_LLM_MODEL` | no | no | `LLM_MODEL` | Model for store design suggestions; must accept images (same `provider/model` rule on the Gateway). | provider docs |
 | `DESIGN_AI_PER_HOUR` | no | no | `10` | Design suggestions per tenant per hour (1-1000); each is a paid call. A platform-wide cost guard on top of the plan's `designRunsPerMonth` limit. | cost decision |
 | `AI_DEBOUNCE_MS` | no | no | `1500` | How long an agent waits for follow-up messages before answering (0-30000). | tuning |
+| `MCP_HEALTH_URL` | no | no | `http://mcp:3100/health` | Where the admin platform health page (`GET /v1/admin/health`) checks the public MCP server and reads its version (at most every 30 s); `off` skips the check. | you |
 
 ### Billing (Stripe)
 
@@ -173,7 +175,7 @@ plan). When it is set, `STRIPE_WEBHOOK_SECRET` and `APP_URL` are required.
 (`/v1/admin/billing/plans`; the dashboard has no screen for it yet). The launch values are in
 [deploy](deploy.md#launch-plans-prices-fees-and-limits). `BILLING_PLANS` and `BILLING_TRIAL_DAYS` no longer exist: the api logs one warning at boot if they are
 still set and ignores them. To carry an existing `BILLING_PLANS` value over, run the one-off import
-([deploy](deploy.md#plans-the-first-deploy-and-upgrading-from-billing_plans)).
+([deploy](deploy.md#plans-the-first-deploy)).
 
 | Variable | Required | Secret | Default | Purpose | Where to obtain |
 |---|---|---|---|---|---|
@@ -237,7 +239,7 @@ Caddy's body cap on `api.` does not apply to uploads; the bucket's own limits (s
 **There is no variable for the platform admin.** A user is a platform admin if and only if their Clerk `publicMetadata.role` is exactly
 `"admin"` (never `unsafeMetadata`, which the user can edit); the api checks it through Clerk's Backend API on every `/v1/admin/*` request
 (cached 30 s; Clerk unreachable = `503`, fail closed). `PLATFORM_ADMIN_USER_IDS` was removed: the api logs one warning at boot if it is
-still set and ignores it. Steps and runbooks: [deploy](deploy.md#7-clerk) and [operations 5.10](operations.md#510-platform-admin-access-control-and-rotation).
+still set and ignores it. Steps and runbooks: [deploy](deploy.md#5-clerk-production) and [operations 5.10](operations.md#510-platform-admin-access-control-and-rotation).
 
 | Variable | Required | Secret | Default | Purpose | Where to obtain |
 |---|---|---|---|---|---|
@@ -263,6 +265,11 @@ still set and ignores it. Steps and runbooks: [deploy](deploy.md#7-clerk) and [o
 | `NEXT_PUBLIC_STOREFRONT_URL` | recommended (build) | no | none | Storefront base: a store's address is `<this URL>/<slug>` (path mode; stores have no platform subdomain), also used for tracking links and design previews. | your DNS |
 | `NEXT_PUBLIC_STOREFRONT_ORDER_PATH` | no | no | `/pedido/{token}` | Path template of the order page. | n/a |
 | `NEXT_PUBLIC_STORAGE_ORIGIN` | no (build) | no | none (compose: `SUPABASE_URL`) | Origin the **browser** uploads images to (Supabase: `https://<ref>.supabase.co`); added to the CSP `connect-src`/`img-src`. Without it, in production, only manual image URLs work. | Supabase project URL |
+| `NEXT_PUBLIC_SENTRY_DSN` | no (build) | no (not a credential, but keep it out of public repos) | none | Error tracking (Sentry project `dashboard`): one DSN for the server, the edge and the browser; unset = off. Also derives the CSP `connect-src` origin. Build time: redeploy after changing it. Only unexpected errors are reported (not 4xx), with personal data scrubbed. | Sentry > project `dashboard` > Client Keys |
+| `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | no (build) | no | `NODE_ENV` | Environment tag of the events (server and browser, build time). Set `production`. | you |
+| `NEXT_PUBLIC_SENTRY_RELEASE` | no | no | `package.json` version | Set by `next.config.ts` itself (server and browser report the same release); do not set it. | build |
+| `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0` | Fraction of server transactions traced (0-1), read at run time. The browser sends no performance data. | tuning, mind the quota |
+| `SENTRY_AUTH_TOKEN` | no (build only) | **yes** | none | Uploads source maps while building; mark it Sensitive on Vercel. Without it the build does not touch Sentry. | Sentry > Settings > Auth Tokens |
 
 ## storefront
 
@@ -281,6 +288,11 @@ still set and ignores it. Steps and runbooks: [deploy](deploy.md#7-clerk) and [o
 | `DASHBOARD_ORIGINS` | recommended (runtime) | no | none | Dashboard origins allowed to embed `?preview=` iframes (`frame-ancestors`). `https://app.<domain>`. | your dashboard URL |
 | `FRONTEND_TRUST_TOKEN` | recommended (runtime, **server only**) | **yes** | none | Same value as the api's `FRONTEND_TRUST_TOKEN` (32+ chars). The storefront's server sends it as `X-Frontend-Token` (and the buyer's address as `X-Client-Ip` on per-buyer calls) so the api's rate limits do not see Vercel's shared egress address. Never `NEXT_PUBLIC_`; mark it Sensitive on Vercel. | shared with the api |
 | `TRUST_FORWARDED_FOR` | no (self-hosting only) | no | unset | `true` when a proxy in front **overwrites** `X-Forwarded-For`; ignored on Vercel. Compose sets it for the `selfhost-frontends` profile (Caddy hands over one value). | topology |
+| `NEXT_PUBLIC_SENTRY_DSN` | no (build) | no (not a credential, but keep it out of public repos) | none | Error tracking (Sentry project `storefront`): one DSN for the server, the edge and the browser; unset = off. Also derives the CSP `connect-src` origin. Build time: redeploy after changing it. Only unexpected errors are reported (not 4xx); order tokens, the trust token, cookies and bodies are scrubbed. | Sentry > project `storefront` > Client Keys |
+| `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | no (build) | no | `NODE_ENV` | Environment tag of the events (server and browser, build time). Set `production`. | you |
+| `NEXT_PUBLIC_SENTRY_RELEASE` | no | no | `package.json` version | Set by `next.config.ts` itself (server and browser report the same release); do not set it. | build |
+| `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0` | Fraction of server transactions traced (0-1), read at run time. The browser sends no performance data. | tuning, mind the quota |
+| `SENTRY_AUTH_TOKEN` | no (build only) | **yes** | none | Uploads source maps while building; mark it Sensitive on Vercel. Without it the build does not touch Sentry. | Sentry > Settings > Auth Tokens |
 
 ## mcp
 
@@ -298,6 +310,10 @@ part of the api: see [AI access](#ai-access-authenticated-mcp-server).
 | `MCP_ALLOWED_ORIGINS` | no | no | empty | Browser origins allowed to call it (MCP clients are not browsers). | you |
 | `MCP_RATE_LIMIT_PER_MINUTE` | no | no | `120` | Per-IP in-memory limit (1-100000). | tuning |
 | `TRUST_PROXY_HOPS` | prod | no | `0` | Proxies in front of it, to read the client IP from `X-Forwarded-For`. | topology (compose sets `1`) |
+| `SENTRY_DSN` | no | no (not a credential, but keep it out of public repos) | none | Error tracking (Sentry project `mcp`); unset = off. Compose passes `MCP_SENTRY_DSN` here. Only unexpected errors are reported, with bodies, headers and tool data never attached. | Sentry > project `mcp` > Client Keys |
+| `SENTRY_ENVIRONMENT` | no | no | `NODE_ENV`, else `production` | Environment tag (shared with the api in compose). | you |
+| `SENTRY_SAMPLE_RATE` | no | no | `1` | Fraction of errors sent (0-1). | tuning |
+| `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0` | Fraction of transactions traced (0-1). | tuning, mind the quota |
 
 ## evolution
 

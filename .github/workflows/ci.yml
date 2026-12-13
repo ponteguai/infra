@@ -90,6 +90,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: shellcheck scripts/*.sh
 
+  scripts-test:
+    # dev -> main release PR: dev already passed this job on push; only release-check runs
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
+    name: script tests (uptime, Sentry alerts)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test scripts/*.test.mjs
+
   caddy:
     # dev -> main release PR: dev already passed this job on push; only release-check runs
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}

@@ -262,6 +262,7 @@ Production values that differ from the local defaults:
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `STORAGE_BUCKET` | the project URL, its service-role key (server-side secret) and the bucket name (default `ponteguai-public`); see [Storage](#storage-uploads) |
 | `AUDIT_RETENTION_DAYS` | default `730`; decide the real period with counsel ([operations](operations.md#6-data-retention-and-lgpd-notes)) |
 | `SENTRY_DSN` | the Sentry DSN (the release id is the `version` of the api's `package.json`) |
+| `PLATFORM_ALERT_EMAILS` | the operators' address(es), comma separated: the api e-mails them when the AI queue backs up, jobs die, an integration keeps failing or the MCP server is unreachable. Optional, but without it nobody is told ([monitoring](monitoring.md#in-app-alerts-from-the-api)); the other three alert settings (`HEALTH_MONITOR_INTERVAL_SECONDS`, `ALERT_QUEUE_BACKLOG_SECONDS`, `ALERT_REMINDER_HOURS`) stay empty |
 | `ENABLE_ADMIN_OPENAPI` | leave unset (off in production) |
 | `MCP_ENABLED`, `MCP_RESOURCE_URL`, `CLERK_PUBLISHABLE_KEY` | leave `MCP_ENABLED=false` until you follow [Enable AI access](#enable-ai-access-optional) |
 | `DOMAIN_CNAME_TARGET`, `CLOUDFLARE_*`, `INTERNAL_API_TOKEN`, `NEXT_PUBLIC_*` | **not used on the VPS** any more (`NEXT_PUBLIC_*` belong to the Vercel projects) |

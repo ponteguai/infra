@@ -17,11 +17,20 @@
 
 .PARAMETER ComposeOnly
   Only check compose/docker-compose.yml against compose/.env.example and the matrix (no sibling repositories needed).
+
+.PARAMETER EnvFile
+  A real environment file (default: compose/.env when it exists; compose/.env.production for the server's). Also read from the
+  process environment, so `doppler run -- pwsh scripts/check-env.ps1` works. Only the optional platform alert settings are
+  checked in it (see below); no value is ever printed.
+  WARN    PLATFORM_ALERT_EMAILS is empty in a production environment (COMPOSE_PROFILES without `localdb`).
+  ERROR   an alert setting the api would refuse at boot (an invalid e-mail address, a number out of range).
+          Nothing is checked when there is no environment file and no such variable in the process.
 #>
 [CmdletBinding()]
 param(
     [string]$SiblingsRoot,
-    [switch]$ComposeOnly
+    [switch]$ComposeOnly,
+    [string]$EnvFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -143,6 +152,46 @@ else {
     # compose variables are documented under "## compose" or, when they keep the service's own name, under that service
     $everywhere = @(); foreach ($k in $matrix.Keys) { $everywhere += $matrix[$k] }
     foreach ($v in $declared) { if ($everywhere -notcontains $v) { Add-Error "matrix: compose/.env.example variable $v is not documented in env-matrix.md" } }
+}
+
+# 1b. Optional platform alert settings (api health monitor, docs/monitoring.md): compose passes them to the api; a real
+# environment (file or process) is checked when there is one. Warn-only: the alerts are optional.
+$alertSettings = @('PLATFORM_ALERT_EMAILS', 'HEALTH_MONITOR_INTERVAL_SECONDS', 'ALERT_QUEUE_BACKLOG_SECONDS', 'ALERT_REMINDER_HOURS')
+foreach ($v in $alertSettings) {
+    if ($composeText -notmatch [regex]::Escape('${' + $v)) { Add-Warn "compose: $v is not passed to the api by docker-compose.yml" }
+}
+$realEnvPath = if ($EnvFile) { $EnvFile } else { P @($repoRoot, 'compose', '.env') }
+if ($EnvFile -and -not (Test-Path -LiteralPath $EnvFile)) { Add-Error "EnvFile not found: $EnvFile" }
+$envFileValues = @{}
+if (Test-Path -LiteralPath $realEnvPath) {
+    foreach ($line in Get-Content -LiteralPath $realEnvPath) {
+        if ($line -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $envFileValues[$Matches[1]] = $Matches[2].Trim().Trim([char]34, [char]39) }
+    }
+}
+function Get-Setting([string]$name) {
+    $fromProcess = [Environment]::GetEnvironmentVariable($name)
+    if (-not [string]::IsNullOrWhiteSpace($fromProcess)) { return $fromProcess.Trim() }
+    if ($envFileValues.ContainsKey($name)) { return [string]$envFileValues[$name] }
+    return ''
+}
+$hasRealEnv = (Test-Path -LiteralPath $realEnvPath) -or (@($alertSettings + 'COMPOSE_PROFILES' | Where-Object { [Environment]::GetEnvironmentVariable($_) }).Count -gt 0)
+if ($hasRealEnv) {
+    $profiles = @((Get-Setting 'COMPOSE_PROFILES') -split ',' | ForEach-Object { $_.Trim() })
+    $isProduction = $profiles -notcontains 'localdb'
+    $recipients = @((Get-Setting 'PLATFORM_ALERT_EMAILS') -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($recipients.Count -eq 0) {
+        if ($isProduction) { Add-Warn 'PLATFORM_ALERT_EMAILS is empty in production: nobody is e-mailed when the AI queue backs up, jobs die, an integration keeps failing or the MCP server is unreachable (docs/monitoring.md)' }
+    }
+    else {
+        # the api refuses to start with an invalid address or an out-of-range number
+        foreach ($address in $recipients) { if ($address -notmatch '^[^\s@,]+@[^\s@,]+\.[^\s@,]+$') { Add-Error 'PLATFORM_ALERT_EMAILS has an entry that is not an e-mail address (comma separated list expected)' } }
+    }
+    $alertRanges = @{ HEALTH_MONITOR_INTERVAL_SECONDS = @(30, 3600); ALERT_QUEUE_BACKLOG_SECONDS = @(60, 3600); ALERT_REMINDER_HOURS = @(1, 168) }
+    foreach ($v in $alertRanges.Keys) {
+        $value = Get-Setting $v
+        $range = $alertRanges[$v]
+        if ($value -and (($value -notmatch '^\d+$') -or [int64]$value -lt $range[0] -or [int64]$value -gt $range[1])) { Add-Error "$v must be an integer from $($range[0]) to $($range[1]) (empty keeps the default)" }
+    }
 }
 
 # 2. each service

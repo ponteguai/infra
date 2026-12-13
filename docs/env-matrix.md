@@ -216,6 +216,17 @@ The queue is the Postgres table `ai_jobs`; a worker starts with the api process.
 | `HEALTH_CHECK_TIMEOUT_MS` | no | no | `2000` | Timeout of each dependency check behind `GET /health/ready` (100-30000). | tuning |
 | `SHUTDOWN_TIMEOUT_MS` | no | no | `15000` | Grace period to drain on SIGTERM before exiting (1000-120000). Keep the orchestrator's kill timeout above it (Docker's default is 10 s: set `stop_grace_period` higher than this value). | tuning |
 
+### Platform alerts (health monitor)
+
+E-mail alerts the api sends by itself; the sender and providers are the ones in [E-mail](#e-mail). What each alert means and what to do: [docs/monitoring.md](monitoring.md).
+
+| Variable | Required | Secret | Default | Purpose | Where to obtain |
+|---|---|---|---|---|---|
+| `PLATFORM_ALERT_EMAILS` | no (set it in production) | no (personal data: keep it out of public repos) | empty | Comma separated recipients of the platform alerts: AI job queue backed up, AI jobs `dead`, an integration that keeps failing, MCP server unreachable (an invalid address aborts the boot). Empty = those alerts are not sent. **Does not affect** the e-mail to a store's owners and admins when its WhatsApp channel disconnects. `scripts/check-env.ps1` warns when it is empty in production. | you |
+| `HEALTH_MONITOR_INTERVAL_SECONDS` | no | no | `300` | How often the monitor checks the queue, the integrations and the MCP server (30-3600). A problem is announced once it shows in two consecutive checks. | tuning |
+| `ALERT_QUEUE_BACKLOG_SECONDS` | no | no | `300` | How long a due AI job may wait before the queue counts as backed up (60-3600). | tuning |
+| `ALERT_REMINDER_HOURS` | no | no | `6` | A problem that lasts is e-mailed again after this many hours (1-168); a recovery e-mail is sent when it ends. | tuning |
+
 ### Uploads and admin OpenAPI (product-gaps phase)
 
 Present in the api's `env.ts` and `.env.example`. The browser uploads **directly to Supabase Storage** with a signed URL, so
@@ -351,6 +362,7 @@ small team, not requirements of the code; rotate immediately on any suspicion of
 | Cloudflare Origin CA key (`caddy/origin/origin.key`, not an env var; **proxy variant only**) | VPS | Impersonate `api.`/`mcp.` towards Cloudflare only (nobody else trusts the certificate), and only to someone who can also reach the origin | before the certificate expires (no notification is sent) | Create a new certificate in Cloudflare, replace both files, `docker compose restart caddy` |
 | `LLM_API_KEY` | api | Spend on the model account (every prompt, including customers' messages, passes through the Vercel AI Gateway) | 6 months; set a **budget** on the key in the Vercel AI Gateway | Vercel dashboard > AI Gateway |
 | `EVOLUTION_API_KEY` | api, evolution | Control every WhatsApp instance | yearly | Change both sides together; instances keep their own webhook secrets |
+| `SENTRY_AUTH_TOKEN` for `scripts/sentry-alert-rules.mjs` (an operator's token, **not** the one the Vercel build uses; not an env var of any service) | your machine or Doppler, only while running the script | Read and write the organization's alerts (`alerts:read`, `alerts:write`, plus `member:read` for `--notify-email`) | create it for the run, delete it afterwards (or yearly) | Sentry > Settings > Auth Tokens: create a new one, delete the old one ([docs/monitoring.md](monitoring.md#create-the-alerts)) |
 | E-mail provider credentials (`BREVO_SMTP_PASS`, `MAILJET_SECRET_KEY`, `RESEND_API_KEY`, `SENDPULSE_SMTP_PASS`, `SMTP_PASS`) | api | Send mail as the platform | yearly | Provider console; keep the failover order in mind while rotating |
 | `SUPABASE_SERVICE_ROLE_KEY` | api (and the `storage-*` jobs) | Full access to Storage, and with the Data API enabled **to every table, bypassing RLS** (the migrations revoke `anon`/`authenticated` but not `service_role`): disable the Data API in the project | yearly; on staff change | Supabase > Settings > API > roll; update the secret, restart the api |
 | `CARRIER_WEBHOOK_SECRETS` | api | Forge tracking events for the shipments of one carrier (they only move shipments forward and e-mail buyers) | yearly, when a carrier is integrated | Carrier console + env, restart the api |

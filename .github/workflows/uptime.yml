@@ -33,10 +33,10 @@ jobs:
       UPTIME_DOCS_URL: ${{ vars.UPTIME_DOCS_URL }}
       UPTIME_DOCS_EXPECT: ${{ vars.UPTIME_DOCS_EXPECT }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Probe the endpoints (a failing probe is retried once after 20 s)
@@ -44,7 +44,7 @@ jobs:
       - name: Open, update or close the issues
         # Also when the probe step failed: that is exactly when an issue must be opened
         if: ${{ !cancelled() && hashFiles('uptime-results.json') != '' }}
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('node:fs');

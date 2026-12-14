@@ -226,8 +226,7 @@ E-mail alerts the api sends by itself; the sender and providers are the ones in 
 | `HEALTH_MONITOR_INTERVAL_SECONDS` | no | no | `300` | How often the monitor checks the queue, the integrations and the MCP server (30-3600). A problem is announced once it shows in two consecutive checks. | tuning |
 | `ALERT_QUEUE_BACKLOG_SECONDS` | no | no | `300` | How long a due AI job may wait before the queue counts as backed up (60-3600). | tuning |
 | `ALERT_REMINDER_HOURS` | no | no | `6` | A problem that lasts is e-mailed again after this many hours (1-168); a recovery e-mail is sent when it ends. | tuning |
-| `PAYMENT_REMINDERS_ENABLED` | no | no | `true` | `false` stops the WhatsApp payment reminders to buyers of unpaid orders in this api process (stores also opt in with a setting; needs Evolution). | tuning |
-| `PAYMENT_REMINDER_INTERVAL_SECONDS` | no | no | `600` | How often the api looks for due payment reminders (60-3600). | tuning |
+| `PAYMENT_REMINDER_INTERVAL_SECONDS` | no | no | `600` | How often the api looks for due WhatsApp payment reminders (60-3600). The job always runs; each store opts in with a setting (needs Evolution). | tuning |
 
 ### Uploads and admin OpenAPI (product-gaps phase)
 

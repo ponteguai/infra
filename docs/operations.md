@@ -20,7 +20,7 @@ points to tune after a month of real traffic, not measured values.
 | caddy | admin API on `127.0.0.1:2019` (compose healthcheck) | Config loaded |
 | postgres/redis | `pg_isready` / `redis-cli ping` | Compose healthchecks (local, or the `redis` profile) |
 
-Liveness decides restarts; readiness decides whether to send traffic and whether to page. An external uptime monitor
+Liveness decides restarts; readiness decides whether to send traffic and whether to page. How the probes and the alerts are set up (external monitor, Sentry alert rules, the api's e-mail alerts): [monitoring.md](monitoring.md). The external uptime monitor (Better Stack)
 should probe the **public** URLs (through DNS and TLS): `https://api.<domain>/health/live` and `/health/ready`,
 `https://app.<domain>`, `https://<domain>/api/health`, `https://<domain>/docs`, `https://mcp.<domain>/health`, one real store
 (`https://<domain>/<slug>`) and one custom domain. Probe from a network **outside Vercel** (and outside Cloudflare, if the proxy is on) (a third-party monitor), because they are dependencies of the answer. On shutdown (SIGTERM) the api drains for up to `SHUTDOWN_TIMEOUT_MS`:
@@ -166,8 +166,7 @@ to inspect and lost pending turns on restart.)
    ```
    Poison jobs (a bad tool payload, an unsupported message) repeat the same `last_error`: fix the cause or let them die.
 5. Mitigate: raise worker capacity only if the provider allows it (`AI_WORKER_CONCURRENCY`, default 2 per process); check
-   `AI_JOB_MAX_ATTEMPTS`/backoff are not hiding a persistent failure; temporarily lower `DESIGN_AI_PER_HOUR` so design
-   requests do not compete; for a prolonged outage tell tenants conversations are in manual mode.
+   `AI_JOB_MAX_ATTEMPTS`/backoff are not hiding a persistent failure; for a prolonged outage tell tenants conversations are in manual mode.
 6. Recover: after the cause is fixed, requeue dead jobs with the api's tooling if it provides any, otherwise a reviewed
    `update ai_jobs set status = 'queued', attempts = 0, run_after = now() where status = 'dead' and ...` for the
    affected conversations. Check that no customer receives duplicate replies (inbound messages are deduplicated by provider id).
@@ -175,7 +174,7 @@ to inspect and lost pending turns on restart.)
    conversations are stored but not answered).
 8. A tenant says the agent stopped answering and conversations land in "human" with the reason *limite mensal de respostas automáticas do plano*: its plan's `aiRepliesPerMonth` is used up
    (calendar month in Brazil). `GET /v1/admin/tenants/:id` shows `usage.aiReplies` against the limit; fix it by moving the tenant to a plan with more replies or raising the plan's limit (`PATCH /v1/admin/billing/plans/<id>`)
-   (it applies at once). Nothing is queued: staff must put the conversations back to `ai` afterwards. The design studio answers `402 plan_limit_reached` the same way for `designRunsPerMonth`.
+   (it applies at once). Nothing is queued: staff must put the conversations back to `ai` afterwards.
 
 ### 5.3 Custom domain stuck pending or failed
 
@@ -372,7 +371,7 @@ the signature does not verify against `CARRIER_WEBHOOK_SECRETS`, `429` when rate
 | Image upload blocked in the browser (CSP) | Dashboard built without `NEXT_PUBLIC_STORAGE_ORIGIN` | Set it as a variable of the dashboard's Vercel project (the Supabase URL) and redeploy |
 | Upload answers 503 | `STORAGE_PROVIDER` resolves to `none` (no `SUPABASE_URL`/service key) | Configure storage, run the doctor |
 | Storefront shows API errors after changing the domain | `NEXT_PUBLIC_API_URL` baked into the deployment | Fix the variable on the storefront's Vercel project and redeploy |
-| A request through the dashboard fails with `413` | A body above Vercel's 4.5 MB function limit (a large image posted to the design studio) | The dashboard downscales images client-side; an old tab or a custom client may not. Use a smaller image |
+| A request through the dashboard fails with `413` | A body above Vercel's 4.5 MB function limit (a large file posted through a dashboard server route) | Use a smaller file. Product and logo images go straight to Supabase and are not affected |
 | A tenant's domain does not work | DNS records, propagation, ownership challenge | [5.3](#53-custom-domain-stuck-pending-or-failed) |
 | E-mails missing | Provider failing, `EMAIL_FROM` unauthorized | Logs, provider console; failover order |
 | WhatsApp channel disconnected | Phone logged out, Baileys session dropped | Tenant re-scans the QR in `/channels` |
@@ -554,7 +553,7 @@ Symptoms: floods or scans against the VPS address (provider abuse notice, CPU/ba
 
 1. Confirm it is hostile traffic, not a campaign: the Caddy/api access logs, the provider's traffic graphs, the per-IP `429` counts ([5.17](#517-rate-limit-429-storms-from-shared-ips)).
 2. Quick mitigations first (minutes): block the offending addresses or ranges at the provider's firewall; ask the provider about their DDoS protection; keep the api's per-IP limits as they are.
-3. To put Cloudflare in front, follow the runbook [Turn on the Cloudflare proxy](deploy.md#turn-on-the-cloudflare-proxy-optional) (records orange, Full (strict), Origin CA certificate, `Caddyfile.cloudflare`, firewall to Cloudflare's ranges, `TRUST_PROXY_HOPS=2`, WAF skip rules for the webhook senders). Read its timeout notes first: the 125 s limit affects the AI design suggestion.
+3. To put Cloudflare in front, follow the runbook [Turn on the Cloudflare proxy](deploy.md#turn-on-the-cloudflare-proxy-optional) (records orange, Full (strict), Origin CA certificate, `Caddyfile.cloudflare`, firewall to Cloudflare's ranges, `TRUST_PROXY_HOPS=2`, WAF skip rules for the webhook senders). Read its timeout notes first: Cloudflare's 125 s limit no longer affects any api endpoint, because none waits for a model call.
 4. After the flip the **old origin IP stays known** to the attacker: if the attack continues against the IP directly, the firewall restriction (step 6 of the runbook) is what stops it; if it still does, ask the provider for a new address (and change the `A` records).
 5. Everything in these runbooks that mentions Cloudflare Security events, `cf-ray` or Cloudflare's IP ranges applies **only once the proxy is on**.
 
@@ -621,7 +620,6 @@ A tenant saved the production key and the storefront still shows the test-mode b
 | Refund records (amount, reason, note) | Buyers (indirectly) | `refunds`, `orders.refunded_cents` | Refund bookkeeping | Supabase, Pagar.me |
 | Shipment timeline (status, description, location) and carrier tracking codes | Buyers | `shipment_events`, `shipments` | Delivery tracking | Supabase, carriers (if integrated) |
 | Notification ledger (which e-mail was sent once) | Buyers | `notification_ledger` | Avoid duplicate e-mails | Supabase |
-| AI design runs (tenant, store, time; no content) | Tenant staff | `design_runs` | Count the plan's monthly design allowance | Supabase |
 | Product and logo images | Tenants (may include people) | Storage bucket (public) | Catalog | Supabase Storage |
 | Whatever a signed-in user's role can read through the AI tools (buyers' names, phones, e-mails, addresses, order notes, off-catalog requests), only for companies that enabled AI access | Buyers | Returned in tool results to the user's **own AI client**; not stored by Ponteguai (logs record tool, company, user, client id and outcome only) | The tenant's staff manage the shop with an AI assistant of their choice | **The AI vendor the user chose** (not contracted by Ponteguai; see [5.13](#513-ai-access-mcp-clients-cannot-connect-or-misbehave)) |
 

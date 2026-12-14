@@ -3,6 +3,27 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [docs/release-process.md](docs/release-process.md).
 Record the component versions deployed with each platform release here.
 
+## [0.1.2] - 2026-12-12
+
+Platform release with **api 0.5.0** (AI design generation removed) and a dashboard that shows the "build your own frontend with an AI tool" prompt.
+
+### Removed (AI design wiring)
+- `DESIGN_LLM_MODEL` and `DESIGN_AI_PER_HOUR` are removed from **compose/docker-compose.yml**, **compose/.env.example** and **docs/env-matrix.md**: api 0.5.0 no longer has the design model or its hourly guard and only logs a warning when they are still set. Remove them from Doppler or `compose/.env`. `LLM_API_KEY`, `LLM_API_URL` and `LLM_MODEL` now serve only the WhatsApp agents.
+
+### Changed (docs for api 0.5.0)
+- **Migration 0009** (`0009_store_external_frontend_url.sql`, api 0.5.0) gives each store an explicit external frontend address (`stores.external_frontend_url`) and lowers the "also allowed" origins to 3: every store's first allowed origin becomes its address and the next three stay, any further ones are dropped (check `select id, cardinality(allowed_origins) from stores where cardinality(allowed_origins) > 4` before deploying if you want to know). Nothing to configure.
+- **Migration 0008** (`0008_whatsapp_buyer_notifications.sql`, api 0.5.0) is additive: three per-store switches for WhatsApp messages to buyers (off by default) and wider checks on the notification ledger. Nothing to configure: the messages go through the store's own connected WhatsApp channel and Evolution, which the api already uses.
+- **Migration 0007** (`0007_remove_ai_design.sql`) runs before api 0.5.0 starts and drops the `design_runs` table and the `designRunsPerMonth` key of every plan's limits (plans now have five limits: stores, members, channels, agents, `aiRepliesPerMonth`). It is not reversible: back up first, deploy the api before the dashboard ([docs/deploy.md](docs/deploy.md#rollback-and-migrations)). **Plans created through `docs/deploy.md` must not send `designRunsPerMonth` any more**: the plan table, the example body and the margin figures (no design runs) are updated.
+- **docs/deploy.md**, **docs/domain-plan.md**, **docs/architecture.md**, **docs/operations.md**, **docs/sandbox-validation.md**: no api endpoint waits for a model call any more, so Cloudflare's 125 s proxy timeout (524) affects none (the options for the AI design suggestion are gone); the design studio runbook steps, the `design_runs` data inventory row, the SSRF reference-URL node of the trust diagram and the Redis fail-closed notes are removed; sandbox section 6 validates only the Gateway and the agents.
+- **README.md**, **caddy/README.md**, **caddy/Caddyfile**, **caddy/Caddyfile.cloudflare**: the AI design studio sentence is replaced by the prompt owners hand to their own AI tool, which builds a custom frontend through the public MCP server. The Caddy 8 MB body cap is unchanged; its comment no longer refers to the design studio.
+
+### Added
+- **docs/monitoring.md** (linked from the README and operations.md): what each monitoring layer catches, step-by-step setup of the external monitor (Better Stack: keyword monitors for the api and the MCP server, HTTP monitors for the dashboard and the storefront, on-call), the Sentry alert rules and the api's e-mail alerts. Uptime is watched by Better Stack, not by a workflow of this repository.- **Sentry alerts:** **scripts/sentry-alert-rules.mjs** creates or updates, idempotently (`--dry-run` by default, `--apply` to write), the alerts `ponteguai: <project>: New issue | Issue regression | Spike` of the projects `api`, `mcp`, `dashboard` and `storefront` through Sentry's current Alerts API with a `SENTRY_AUTH_TOKEN` you provide (not stored anywhere in this repository). Not yet run against a live organization.
+- **ci.yml** runs `node --test scripts/*.test.mjs` (job "script tests").
+- **docs/env-matrix.md**, **compose/.env.example** and the `api` service of **compose/docker-compose.yml** carry the api's alert settings `PLATFORM_ALERT_EMAILS` (comma separated, empty = no platform alerts; set it in production), `HEALTH_MONITOR_INTERVAL_SECONDS` (300), `ALERT_QUEUE_BACKLOG_SECONDS` (300) and `ALERT_REMINDER_HOURS` (6). All optional: empty keeps the api's defaults. **scripts/check-env.ps1** accepts `-EnvFile` (or the process environment, e.g. `doppler run --`) and warns when `PLATFORM_ALERT_EMAILS` is empty in production; it fails on values the api refuses at boot.
+- **docs/env-matrix.md** documents the dashboard's optional `STORE_MCP_URL` (public MCP base address, default `https://mcp.<storefront host without www.>`; a Vercel variable, not passed by compose). **scripts/check-env.ps1** lists it among the dashboard variables compose does not pass.
+- **docs/env-matrix.md**, **compose/.env.example** and the `api` service of **compose/docker-compose.yml** carry the api's payment reminder settings (WhatsApp reminders to buyers of unpaid orders, api 0.5.0): `PAYMENT_REMINDER_INTERVAL_SECONDS` (600, 60-3600; the job always runs and each store opts in with its own switch). Optional: empty keeps the default. Migration `0012_payment_reminder_events.sql` (api 0.5.0, additive) runs with the api's migrations.
+
 ## [0.1.1] - 2026-12-11
 
 ### Added (Sentry for every service)

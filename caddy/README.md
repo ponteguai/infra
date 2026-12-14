@@ -44,7 +44,7 @@ the `api.` host); it is **not** the `mcp.` host above. The `api.` site is a set 
    (each chunk is written to the client as it arrives), `response_header_timeout`/`read_timeout` of 150 s (above the api's
    longest `MCP_REQUEST_TIMEOUT_MS` of 120 s), a 1 MB body cap (the api's own limit is 256 kB) and **no auth directive**:
    the bearer token is verified by the api;
-3. everything else: compression, 8 MB body cap (design studio uploads), `reverse_proxy api:3001`.
+3. everything else: compression, 8 MB body cap (generous; the api enforces its own limits), `reverse_proxy api:3001`.
 
 CORS is answered by the api on those two routes (any origin, no credentials): do not add `header` CORS rules in Caddy.
 

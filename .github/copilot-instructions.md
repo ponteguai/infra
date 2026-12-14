@@ -11,7 +11,7 @@ Read the [README](../README.md) and `docs/release-process.md` before larger chan
 | Compose stack and its `.env.example` | `compose/docker-compose.yml`, `compose/.env.example` (profiles: `localdb`, `redis`, `whatsapp`, `selfhost-frontends`, `maintenance`, `tools`) |
 | Caddy | `caddy/` (+ its README explaining each Caddyfile) |
 | Deploy, operations, architecture, env matrix, sandbox checklist, release process | `docs/*.md` |
-| Scripts | `scripts/` (`bootstrap`, `check-env.ps1`, `check-release.mjs`) |
+| Scripts | `scripts/` (`bootstrap`, `check-env.ps1`, `check-release.mjs`, `sentry-alert-rules.mjs`; the `.mjs` ones have `node --test scripts/*.test.mjs` tests) |
 | Release version | `package.json` (**version only**, read by the release automation) |
 
 ## Rules

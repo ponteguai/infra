@@ -27,11 +27,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the check compares the version with the release tags
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Check version, CHANGELOG and tags
@@ -43,7 +43,7 @@ jobs:
     name: docker compose config
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Default profiles (the example enables localdb and selfhost-frontends)
         run: docker compose --env-file compose/.env.example -f compose/docker-compose.yml config -q
       - name: Production stack (api, mcp, caddy only)
@@ -78,7 +78,7 @@ jobs:
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: pip install --user yamllint
       - run: yamllint --strict compose .github .yamllint.yml
 
@@ -87,7 +87,7 @@ jobs:
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: shellcheck scripts/*.sh
 
   scripts-test:
@@ -96,8 +96,8 @@ jobs:
     name: script tests (Sentry alerts)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: node --test scripts/*.test.mjs
@@ -108,7 +108,7 @@ jobs:
     name: caddy validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate the four Caddyfiles with the official image
         run: |
           # Only Caddyfile.cloudflare loads a certificate (the Cloudflare Origin CA pair): validation needs files to load, a throwaway one will do
@@ -130,7 +130,7 @@ jobs:
     name: compose variables vs env matrix
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The sibling repositories are not checked out here: only compose/.env.example and docs/env-matrix.md are compared.
       # Run the full comparison locally with scripts/check-env.ps1.
       - run: pwsh -File scripts/check-env.ps1 -ComposeOnly
@@ -141,7 +141,7 @@ jobs:
     name: markdown links
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: lycheeverse/lychee-action@v2
         with:
           args: --config lychee.toml --no-progress --include-fragments './**/*.md'

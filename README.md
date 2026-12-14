@@ -110,7 +110,7 @@ Not running Docker? Each repository also runs natively (`pnpm install`, then `pn
 | [docs/domain-plan.md](docs/domain-plan.md) | Hostnames (what runs where), DNS records and environment values for `ponteguai.com.br`; environments (tenants only use production, staging is the operator's) |
 | [docs/sandbox-validation.md](docs/sandbox-validation.md) | Ordered checklist to validate with real Clerk (including the AI-access OAuth flow), Pagar.me (refunds, store test mode), Stripe (test clocks), Evolution, Vercel domains, e-mail, Vercel AI Gateway (and Gemini) and Supabase accounts |
 | [docs/operations.md](docs/operations.md) | Monitoring, SLOs, alerts, incident playbooks (domains, Vercel API, rate-limit storms, test-mode orders and the fee base), on-call, LGPD notes |
-| [docs/monitoring.md](docs/monitoring.md) | Monitoring and alerts: the GitHub uptime workflow and its limits, the external uptime monitor (steps), the Sentry alert rules script, the api's e-mail alerts (`PLATFORM_ALERT_EMAILS` and friends) |
+| [docs/monitoring.md](docs/monitoring.md) | Monitoring and alerts: the external uptime monitor (Better Stack, steps), the Sentry alert rules script, the api's e-mail alerts (`PLATFORM_ALERT_EMAILS` and friends) |
 | [docs/release-process.md](docs/release-process.md) | Versioning, changelog, branches, promotion, tagging |
 | [caddy/README.md](caddy/README.md) | The edge: fixed hostnames, Let's Encrypt, the real client IP and the forged-header handling, the optional Cloudflare-proxy variant (ranges, Origin CA certificates) |
 
@@ -120,8 +120,8 @@ Not running Docker? Each repository also runs natively (`pnpm install`, then `pn
 compose/        docker-compose.yml, docker-compose.cloudflare.yml (optional proxy override) and .env.example (api, mcp, caddy; profiles localdb, redis, whatsapp, selfhost-frontends, maintenance, tools)
 caddy/          Caddyfile (production: api + mcp), Caddyfile.cloudflare (optional proxy variant), Caddyfile.selfhost (+ frontends), Caddyfile.local, origin/ (proxy variant: Origin CA files, git-ignored), explanation
 docs/           platform documentation
-scripts/        bootstrap.ps1 / bootstrap.sh, check-env.ps1, check-release.mjs, uptime-check.mjs, sentry-alert-rules.mjs (and their `*.test.mjs`)
-.github/        CI for this repository, the scheduled uptime check (uptime.yml), Dependabot
+scripts/        bootstrap.ps1 / bootstrap.sh, check-env.ps1, check-release.mjs, sentry-alert-rules.mjs (and its `*.test.mjs`)
+.github/        CI for this repository, Dependabot
 ```
 
 `scripts/check-env.ps1` compares each service's `.env.example` and the variables its code reads with

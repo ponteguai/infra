@@ -6,88 +6,30 @@ when one fires are in [operations.md](operations.md#5-incident-playbooks).
 
 | Layer | Catches | Runs on | Tells you through |
 |---|---|---|---|
-| [External monitor](#external-monitor-recommended) | The public endpoints do not answer (the only layer that also sees a dead VPS, DNS or certificate problem from outside) | A third party (UptimeRobot, Better Stack) | E-mail / push of the service |
-| [GitHub uptime workflow](#uptime-checks-github-actions) | The same endpoints, every 5 minutes, best effort | GitHub Actions | A GitHub issue per service that is down |
+| [External monitor](#external-monitor-better-stack) | The public endpoints do not answer (the only layer that also sees a dead VPS, DNS or certificate problem from outside) | A third party (Better Stack) | E-mail, push, SMS or call of the service |
 | [Sentry alert rules](#sentry-alert-rules) | Code errors: a new kind of error, an old one back, an error storm | Sentry | E-mail from Sentry |
 | [In-app alerts](#in-app-alerts-from-the-api) | The AI queue, AI jobs, integrations, the MCP server, a store's WhatsApp channel | The api itself | E-mail |
 
 No layer replaces the others. The in-app alerts and Sentry run **inside** the platform, so they say nothing when the api
-itself is down: that is the job of the two uptime layers.
+itself is down: that is the job of the external monitor.
 
-## Uptime checks (GitHub Actions)
+## External monitor (Better Stack)
 
-`.github/workflows/uptime.yml` runs every 5 minutes (and on demand: *Actions > uptime > Run workflow*) and probes the
-public production endpoints with `scripts/uptime-check.mjs` (Node 22, no dependencies, 10 s timeout per request). It needs no secret.
+Uptime is watched by a third party that probes from outside GitHub and the platform, every minute or so, and can call or message the person on duty. This repository does not run any probe of its own (an earlier GitHub Actions workflow was removed: its schedule was best effort and could not page anyone). Menu names and plan limits change, so check [Better Stack's pricing page](https://betterstack.com/pricing) before relying on a free plan.
 
-A service is **down** when two probes in the same run (20 s apart, to ignore a dropped request) both fail. A probe passes when the
-answer is HTTP 2xx and, where an expected body is configured, the body matches. Then, with one GitHub issue per service
-(title `Uptime: <name> is down`, label `uptime`):
-
-- it **opens** the issue when the service is down and no open issue exists;
-- it **comments** "Still down" on later failing runs, at most once an hour;
-- it **closes** the issue with a "Recovered" comment when the check passes again.
-
-Watch the repository (*Watch > Custom > Issues*) so GitHub e-mails you when an issue is opened.
-
-### Configure
-
-The endpoints are **repository variables**, not secrets (*Settings > Secrets and variables > Actions > Variables*). A service whose variable is
-unset or empty is skipped, so the workflow is safe to merge before you set any of them.
-
-| Variable | Probed when only the origin is given | Expected |
-|---|---|---|
-| `UPTIME_API_URL` e.g. `https://api.<domain>` | `GET /health` (liveness: the process answers; a database outage does not fail it) | 2xx and `{"status":"ok"}` |
-| `UPTIME_MCP_URL` e.g. `https://mcp.<domain>` | `GET /health` | 2xx and `{"status":"ok"}` |
-| `UPTIME_STOREFRONT_URL` e.g. `https://<domain>` | `GET /api/health` (answers for any `Host`, never calls the api) | 2xx and `{"status":"ok"}` |
-| `UPTIME_DASHBOARD_URL` e.g. `https://app.<domain>` | `GET /api/health` | 2xx and `{"status":"ok"}` |
-| `UPTIME_DOCS_URL` (optional) e.g. `https://<domain>/docs` | the URL as given | 2xx |
-
-A value with a path other than `/` is probed as written. Optional `UPTIME_<API|MCP|STOREFRONT|DASHBOARD|DOCS>_EXPECT` overrides what the
-body must hold: JSON (`{"status":"ready"}`, a subset match) or plain text the body must contain. To watch the api's readiness instead
-of liveness: `UPTIME_API_URL=https://api.<domain>/health/ready` and `UPTIME_API_EXPECT={"status":"ready"}`.
-
-```powershell
-gh variable set UPTIME_API_URL        --body "https://api.<domain>"
-gh variable set UPTIME_MCP_URL        --body "https://mcp.<domain>"
-gh variable set UPTIME_STOREFRONT_URL --body "https://<domain>"
-gh variable set UPTIME_DASHBOARD_URL  --body "https://app.<domain>"
-```
-
-Scheduled workflows only run from the **default branch** (`main`): the check starts after the release that contains it is merged.
-Try it by hand first: *Actions > uptime > Run workflow*, then open the run summary (a table of the services) or run it locally:
-
-```powershell
-$env:UPTIME_API_URL = "https://api.<domain>"; node scripts/uptime-check.mjs      # exit code 1 when a service is down
-```
-
-### Limits (read before relying on it)
-
-- **Schedules are best effort.** GitHub may delay a scheduled run by minutes under load, and drops some of them; 5 minutes is the shortest interval it accepts. An outage can therefore be noticed later than 5 minutes, or a short one not at all.
-- **Scheduled workflows of a public repository are disabled after 60 days without repository activity.** Commits, a manual run and re-enabling in the *Actions* tab restore it; GitHub e-mails a warning first. Do not count on a private repository being exempt.
-- **Cost on a private repository:** about 8,600 runs a month, each billed at least one minute, is more than the 2,000 minutes of the free plan. Use a public repository (where Actions minutes on standard runners are free), change the cron to `*/15`, or rely on the external monitor.
-- It runs from GitHub's network, so it measures what a visitor from there sees; it cannot tell a regional problem from a global one, and it is a dependency of itself: if GitHub Actions is down there are no alerts.
-- Anything that can edit the repository's variables or workflows can silence it.
-
-Pair it with an external monitor.
-
-## External monitor (recommended)
-
-A free third-party monitor probes from outside GitHub and the platform, on its own schedule. These are the steps for **UptimeRobot** (the
-free plan offers 50 monitors, 5-minute checks and keyword monitors, including commercial use, per [its pricing page](https://uptimerobot.com/pricing/) at the time of writing; menu names can change slightly). **Better Stack** works the same way: *Monitors > Create monitor*, check the free plan's limits first.
-
-1. Create an account at <https://uptimerobot.com> and confirm the e-mail address.
-2. **Alert contact:** *My settings > Alert contacts > Add alert contact*, type *E-mail*, the on-call address (a shared mailbox, not one person's); confirm the link it sends. Optionally add the mobile app's push notification.
-3. **Keyword monitor for the api** (the one that checks the body): *+ New monitor*, type **Keyword**, then
-   - Friendly name `Ponteguai API`, URL `https://api.<domain>/health`;
-   - Keyword `"status":"ok"` (with the quotes), alert when the keyword **does not exist**;
-   - Monitoring interval **5 minutes**; alert contact from step 2 selected; save.
+1. Create an account at <https://betterstack.com> (Better Stack Uptime) and confirm the e-mail address.
+2. **On-call:** *On-call > Calendar* (or *Escalation policies*): put in a shared mailbox, not one person's, and add the phone for push, SMS or call.
+3. **Monitor for the api** (the one that checks the body): *Monitors > Create monitor*, type **Keyword** (or "HTTP with keyword"),
+   - URL `https://api.<domain>/health`;
+   - Keyword `"status":"ok"`, alert when it is **missing**;
+   - Check frequency as short as the plan allows (1-3 minutes); the on-call policy from step 2.
 4. Same type for the MCP server: `https://mcp.<domain>/health`, keyword `"status":"ok"`.
-5. **HTTP(s) monitors** (status code only) for `https://app.<domain>/api/health`, `https://<domain>/api/health` and, if you serve it, `https://<domain>/docs`. For one real store, `https://<domain>/<slug>` as well.
-6. Optional: a monitor on the api's readiness, `https://api.<domain>/health/ready` (it answers **503** when the database, Redis or the migrations are not ready) with the same keyword type and the keyword `"status":"ready"`; this one tells "up but cannot serve".
-7. Optional: *Status pages > Create status page*, select the monitors and publish the address (a custom domain is a paid feature); link it from the support page if you want customers to check it themselves.
-8. Test it: pause one monitor's target (or point a throwaway monitor at `https://api.<domain>/nope`, which answers 404) and confirm the e-mail arrives and a recovery e-mail follows.
+5. **HTTP monitors** (status code only) for `https://app.<domain>/api/health`, `https://<domain>/api/health` and, if you serve it, `https://<domain>/docs`. For one real store, `https://<domain>/<slug>` as well.
+6. Optional: a monitor on the api's readiness, `https://api.<domain>/health/ready` (it answers **503** when the database, Redis or the migrations are not ready) with the keyword `"status":"ready"`; this one tells "up but cannot serve".
+7. Optional: *Status pages*: select the monitors and publish the address (a custom domain may be a paid feature); link it from the support page if you want customers to check it themselves.
+8. Test it: point a throwaway monitor at `https://api.<domain>/nope` (it answers 404) and confirm the alert arrives and a recovery message follows.
 
-The monitors probe the same URLs as the workflow: if only one layer reports an outage, suspect that layer first.
+What each endpoint means: `/health` is **liveness** (the process answers; a database outage does not fail it), `/health/ready` is readiness, and the storefront and dashboard `/api/health` answer for any `Host` without calling the api.
 
 ## Sentry alert rules
 
@@ -134,7 +76,7 @@ trigger that fires on every event (`every_event`) that the public examples do no
 ### Optional: Sentry's own uptime and cron monitors
 
 Sentry can also probe a URL (*Monitors > Uptime*) and watch scheduled jobs (*Cron Monitors*, which need a check-in call in the job). They are optional
-here: uptime probing is already covered by the two layers above, and the one-shot jobs of the `maintenance` profile (`storage-sweep`, `audit-purge`) send no check-ins today. Check the current plan limits before turning either on.
+here: uptime probing is already covered by the external monitor, and the one-shot jobs of the `maintenance` profile (`storage-sweep`, `audit-purge`) send no check-ins today. Check the current plan limits before turning either on.
 
 ## In-app alerts from the api
 

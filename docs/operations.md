@@ -20,7 +20,7 @@ points to tune after a month of real traffic, not measured values.
 | caddy | admin API on `127.0.0.1:2019` (compose healthcheck) | Config loaded |
 | postgres/redis | `pg_isready` / `redis-cli ping` | Compose healthchecks (local, or the `redis` profile) |
 
-Liveness decides restarts; readiness decides whether to send traffic and whether to page. How the probes and the alerts are set up (GitHub uptime workflow, external monitor, Sentry alert rules, the api's e-mail alerts): [monitoring.md](monitoring.md). An external uptime monitor
+Liveness decides restarts; readiness decides whether to send traffic and whether to page. How the probes and the alerts are set up (external monitor, Sentry alert rules, the api's e-mail alerts): [monitoring.md](monitoring.md). The external uptime monitor (Better Stack)
 should probe the **public** URLs (through DNS and TLS): `https://api.<domain>/health/live` and `/health/ready`,
 `https://app.<domain>`, `https://<domain>/api/health`, `https://<domain>/docs`, `https://mcp.<domain>/health`, one real store
 (`https://<domain>/<slug>`) and one custom domain. Probe from a network **outside Vercel** (and outside Cloudflare, if the proxy is on) (a third-party monitor), because they are dependencies of the answer. On shutdown (SIGTERM) the api drains for up to `SHUTDOWN_TIMEOUT_MS`:

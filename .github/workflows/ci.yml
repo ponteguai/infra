@@ -93,7 +93,7 @@ jobs:
   scripts-test:
     # dev -> main release PR: dev already passed this job on push; only release-check runs
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev') }}
-    name: script tests (uptime, Sentry alerts)
+    name: script tests (Sentry alerts)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

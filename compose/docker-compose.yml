@@ -34,7 +34,7 @@ x-node-health: &node-health-defaults
 services:
   postgres:
     profiles: ["localdb"]
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: platform_owner
@@ -57,7 +57,7 @@ services:
   # the `whatsapp` profile, because Evolution caches in it.
   redis:
     profiles: ["redis", "whatsapp"]
-    image: redis:7-alpine
+    image: redis:8-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -409,7 +409,7 @@ services:
   # PUBLIC_API_URL back (webhooks), so on a laptop set PUBLIC_API_URL=http://api:3001. Unverified against a live run.
   evolution-postgres:
     profiles: ["whatsapp"]
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: evolution
